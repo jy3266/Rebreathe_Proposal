@@ -130,10 +130,13 @@
   </div>
 
   <!-- 스크롤하면 화면 끝까지 넓어진다 (main.js 5번이 --p 를 넣는다) -->
+  <!-- The Higgsfield film of the three friends (bada3d/media/intro.mp4, 720p, no sound) loops here;
+       main.js keeps the still poster for reduced motion and data saver. -->
   <figure class="hero__visual">
-    <img src="assets/img/hero-scene.jpg" width="1800" height="766" fetchpriority="high"
-         alt="햇살이 드는 3D 공원 한가운데, 빛에 둘러싸여 나타나는 부엉이 캐릭터"
-         data-en-alt="In the middle of a sunlit 3D park, an owl character appears wrapped in light" />
+    <video class="hero__video" src="assets/media/hero.mp4" poster="assets/img/hero-poster.jpg"
+           width="1280" height="720" autoplay muted loop playsinline preload="metadata"
+           aria-label="햇살 가득한 3D 공원에서 곰, 고양이, 부엉이 친구가 아이들과 함께 걷는 영상"
+           data-en-aria-label="A short film: in a sunny 3D park, the bear, cat and owl friends walk with children"></video>
   </figure>
 </section>
 
@@ -1136,7 +1139,6 @@
   <div class="wrap foot__inner">
     <p data-en="&lt;b&gt;REBREATHE&lt;/b&gt; · CEO Yoo Junoh"><b>리브리드 (REBREATHE)</b> · 대표 유준오</p>
     <p data-en="T-109, 1F, 182 Hyanggi-ro, Deogyang-gu, Goyang-si, Gyeonggi-do, Republic of Korea">경기도 고양시 덕양구 향기로 182, 1층 T-109호</p>
-    <p class="foot__note" data-en="This site is based on the REBREATHE IR materials.">본 사이트의 내용은 리브리드 IR 자료를 기반으로 구성되었습니다.</p>
   </div>
 </footer>
 

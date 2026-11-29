@@ -5,13 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>함께 걷기</title>
   <link rel="stylesheet" href="css/bada.css">
+  <link rel="stylesheet" href="css/game-extra.css">
+  <!-- three.js for the 3D collection shelf (item-shelf.js), loaded only when the hunt begins -->
+  <script type="importmap">
+    { "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
 </head>
 <body>
   <!-- Korean text lives in the markup; English in data-en / data-en-* (shown with ?lang=en). -->
   <main class="app">
     <!-- Unreal Pixel Streaming video goes here -->
-    <section id="stage" class="stage" aria-label="3D 해변 산책 화면" data-en-aria-label="3D walk scene">
+    <section id="stage" class="stage" aria-label="3D 공원 산책 화면" data-en-aria-label="3D walk scene">
       <p id="stream-status" class="stage__status" hidden></p>
+      <!-- 대화 하기 without a 3D scene (no stream): the friend's picture stands in (bada.css .is-talk) -->
+      <img id="talk-portrait" class="talk-portrait" src="media/friend-bear.jpg" alt="" width="480" height="600">
+      <!-- Big screen (bada-chat.js setBig): the chat folds down to the mic, the friend's words show
+           as a caption, and the page goes full screen where the browser allows it. -->
+      <button id="big-btn" class="stage__big" type="button" aria-pressed="false"
+              aria-label="크게 보기" data-en-aria-label="Big screen">⛶</button>
+      <p id="stage-caption" class="stage__caption" aria-hidden="true" hidden></p>
     </section>
 
     <aside class="chat" aria-label="친구와 대화" data-en-aria-label="Chat with your friend">
@@ -59,15 +74,13 @@
       <p class="chat__hint" data-en="Just talk — your friend answers when you pause · Korean works too · Walk together with the arrow keys">말을 마치면 친구가 대답해요 · 영어로 말해도 돼요 · 방향키로 같이 걸어요</p>
     </aside>
 
-    <div id="start-overlay" class="start">
-      <div class="start__card">
+    <!-- The start, in two screens (bada-chat.js showStep): the caregiver card, then the choice
+         screen — the three friends and "대화 하기" / "함께 걷기", like the original design art. -->
+    <div id="start-overlay" class="start" data-step="care">
+      <div id="start-care" class="start__card">
         <h2 data-en="Walk Together">🐻🐱🦉 함께 걷기</h2>
-        <p class="start__lead" data-en="Walk in the park with a friend and talk about your day &lt;b&gt;out loud&lt;/b&gt;. Pick up shiny treats ⭐🍭🎈 — and if your friend needs to poop 💩, help find the toilet 🚽!&lt;br&gt;Please turn on your microphone and speakers.">친구와 공원을 걸으며 오늘 있었던 일을 <b>말로</b> 이야기해 보세요.
-           반짝이는 선물 ⭐🍭🎈 을 줍고, 친구가 똥이 마려우면 💩 화장실 🚽 도 찾아 줘요!<br>
-           마이크와 스피커를 켜 주세요.</p>
-        <!-- The walking friend: bear / cat / owl (friends.js, bada-chat.js renderFriendPicker) -->
-        <p class="start__pick" data-en="Who will you walk with today?">오늘은 누구랑 걸을까요?</p>
-        <div id="friend-pick" class="friends" role="group" aria-label="산책 친구 고르기" data-en-aria-label="Choose your walking friend"></div>
+        <p class="start__lead" data-en="Talk with a friend from the park about your day &lt;b&gt;out loud&lt;/b&gt;. Please turn on your microphone and speakers.&lt;br&gt;&lt;b&gt;For caregivers:&lt;/b&gt; when it ends, a &amp;ldquo;heart report&amp;rdquo; can be emailed to you. Leave the email empty to skip it.">공원 친구와 오늘 있었던 일을 <b>말로</b> 이야기해요. 마이크와 스피커를 켜 주세요.<br>
+           <b>보호자께:</b> 끝나면 ‘마음 리포트’를 메일로 받아 볼 수 있어요. 받지 않으려면 비워 두고 다음을 눌러 주세요.</p>
         <!-- Optional caregiver email: after the walk, the "마음 리포트" goes there (bada-chat.js finishWalk) -->
         <form id="start-form" class="start__form" novalidate>
           <label class="start__field">
@@ -77,14 +90,58 @@
           </label>
           <label class="start__consent">
             <input id="report-consent" type="checkbox">
-            <span data-en="I am the child&rsquo;s caregiver and agree that, when the walk ends, AI reads the conversation, the report is sent to this address, and that report alone (not the conversation or this email) is kept encrypted for one year.">보호자이며, 산책이 끝나면 AI가 대화를 읽고 만든 리포트를 이 주소로 받고, 그 리포트만(대화 원문·이메일 제외) 암호화되어 1년 동안 보관되는 데 동의합니다.</span>
+            <span data-en="I am the child&rsquo;s caregiver and agree that, each time the child takes a break, AI reads the conversation, the report is sent to this address, and that report alone (not the conversation or this email) is kept encrypted for one year.">보호자이며, 아이가 쉬어 갈 때마다 AI가 대화를 읽고 만든 리포트를 이 주소로 받고, 그 리포트만(대화 원문·이메일 제외) 암호화되어 1년 동안 보관되는 데 동의합니다.</span>
+          </label>
+          <!-- Optional: the friend talks, and the report reads, with the child's age band in mind (Worker profile.ts) -->
+          <div class="start__profile">
+            <label class="start__field">
+              <span data-en="Child&rsquo;s age (optional)">아이 나이 (선택)</span>
+              <select id="child-age">
+                <option value="" data-en="Skip">선택 안 함</option>
+                <option value="4">4살</option><option value="5">5살</option><option value="6">6살</option>
+                <option value="7">7살</option><option value="8">8살</option><option value="9">9살</option>
+                <option value="10">10살</option><option value="11">11살</option><option value="12">12살</option>
+                <option value="13">13살</option>
+              </select>
+            </label>
+            <label class="start__field">
+              <span data-en="Sex (optional)">성별 (선택)</span>
+              <select id="child-gender">
+                <option value="" data-en="Skip">선택 안 함</option>
+                <option value="girl" data-en="Girl">여자</option>
+                <option value="boy" data-en="Boy">남자</option>
+              </select>
+            </label>
+          </div>
+          <label class="start__consent">
+            <input id="remember-me" type="checkbox">
+            <span data-en="Remember these on this device (for next time)">이 기기에 기억하기 (다음에 이어서 할 때 다시 쓰지 않아도 돼요)</span>
           </label>
           <p id="start-error" class="start__error" role="alert" hidden></p>
-          <button id="start-btn" class="start__btn" type="submit" data-en="🎤 Start the walk">🎤 산책 시작하기</button>
+          <button id="start-btn" class="start__btn" type="submit" data-en="Next ▶">다음 ▶</button>
         </form>
-        <p class="start__fine" data-en="Your voice is turned into text by Cloudflare Workers AI; the conversation goes to an AI (Claude) to write your friend&rsquo;s replies and the report. The report is a reference, not a diagnosis. Recordings, the conversation itself and your email address are never stored. If you choose to get the report by email, that report alone is kept encrypted for one year, then deleted automatically.">목소리는 글자로 바꾸는 데에만(Cloudflare Workers AI), 대화 내용은 AI(Claude)가 답과 리포트를 만드는 데에만 쓰여요. 리포트는 진단이 아닌 참고 자료예요. 녹음·대화 원문·이메일 주소는 저장하지 않아요. 리포트를 메일로 받기로 하면 그 리포트만 암호화해 1년 보관한 뒤 자동으로 지워요.</p>
+        <p class="start__fine" data-en="Your voice is turned into text by Cloudflare Workers AI; the conversation goes to an AI (Claude) to write your friend&rsquo;s replies and the report. The report is a reference, not a diagnosis. Recordings, the conversation itself and your email address are never stored on our side. If you choose to get the report by email, that report alone is kept encrypted for one year, then deleted automatically. Your friend&rsquo;s level, the treats found and a short note of what you talked about stay on this device only, so you can carry on next time.">목소리는 글자로 바꾸는 데에만(Cloudflare Workers AI), 대화 내용은 AI(Claude)가 답과 리포트를 만드는 데에만 쓰여요. 리포트는 진단이 아닌 참고 자료예요. 녹음·대화 원문·이메일 주소는 서버에 저장하지 않아요. 리포트를 메일로 받기로 하면 그 리포트만 암호화해 1년 보관한 뒤 자동으로 지워요. 친구 레벨·모은 선물·나눈 이야기의 짧은 메모는 다음에 이어 할 수 있게 이 기기에만 남아요.</p>
+        <button id="forget-btn" class="start__forget" type="button" hidden data-en="🗑 Clear what this device remembers">🗑 이 기기의 기록 지우기</button>
+      </div>
+
+      <div id="start-choose" class="choose" hidden>
+        <button id="choose-back" class="choose__back" type="button" aria-label="이전" data-en-aria-label="Back">←</button>
+        <h2 class="choose__title" data-en="Who will you play with today?">오늘은 누구랑 놀까요?</h2>
+        <!-- bear / cat / owl portrait cards (friends.js, bada-chat.js renderFriendPicker) -->
+        <div id="friend-pick" class="friends" role="group" aria-label="친구 고르기" data-en-aria-label="Choose your friend"></div>
+        <div class="choose__modes">
+          <button class="mode-btn" type="button" data-mode="talk">
+            <b data-en="Talk">대화 하기</b>
+            <span data-en="Face to face with your friend">친구와 마주 보고 이야기해요</span>
+          </button>
+          <button class="mode-btn" type="button" data-mode="walk">
+            <b data-en="Walk Together">함께 걷기</b>
+            <span data-en="Find the hidden treats, then meet your friend">숨은 선물을 모으고 친구를 만나요</span>
+          </button>
+        </div>
       </div>
     </div>
+
 
     <!-- Opening film of the three friends + the REBREATHE card (intro.js); removed once played -->
     <div id="intro" class="intro" hidden>

@@ -15,15 +15,20 @@ import { CONFIG } from './config.js';
 import { createBridge } from './ue-bridge.js';
 import { createMic } from './voice.js';
 import { renderReport } from './report-view.js';
-import { FRIENDS, FRIEND_IDS, ITEMS, GAME_LINES } from './friends.js';
+import { FRIENDS, FRIEND_IDS, ITEMS, GAME_LINES, COLLECT_KINDS } from './friends.js';
 import { unlockAudio } from './audio.js';
 import { createSpeechOut } from './speech-out.js';
 import { createHud } from './game-hud.js';
 import { createTouchControls, prefersTouch } from './touch-controls.js';
 import { runIntro } from './intro.js';
+import { createBreath } from './breathe.js';
+import { createShelf } from './item-shelf.js';
+import { playFilm, filmSrc } from './film.js';
+import { loadProgress, saveProgress, forgetProgress, friendState, addClean, addMemory } from './progress.js';
 
-const KO = CONFIG.lang === 'ko';
-const T = (ko, en) => (KO ? ko : en);
+// The page language can change while the page is open (the proposal site's 한/EN switch reaches
+// this page in its iframe: setPageLang below), so texts are always picked at the moment they are shown.
+const T = (ko, en) => (CONFIG.lang === 'ko' ? ko : en);
 
 // The friend chosen on the start card (remembered for the next visit).
 let friendId = (() => {
@@ -33,8 +38,26 @@ let friendId = (() => {
   } catch { return 'bear'; }
 })();
 const friend = () => FRIENDS[friendId];
+// Saved on this device between visits (progress.js): the friend's level and hunt, memories, caregiver.
+const progress = loadProgress();
+let fstate = friendState(progress, friendId);
+let profile = {}; // { age, gender } from the caregiver card (optional)
+let saveTimer = 0;
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveProgress(progress), 400);
+}
 const friendName = () => friend().name[CONFIG.lang];
-const opening = () => friend().opening[CONFIG.lang];
+const opening = () => {
+  // A child who comes back (이어 하기) is greeted as an old friend; the friend's memory notes go to /chat.
+  if (progress.visits > 1) {
+    const hi = friendId === 'bear' ? T('허허, 또 와 줬구나! 정말 반갑다.', 'Ho ho, you came back! So good to see you.') : T('와, 또 와 줘서 정말 기뻐!', 'Yay, you came back! I am so happy.');
+    return playMode === 'talk'
+      ? `${hi} ${T('오늘은 어떤 하루였어?', 'How was your day today?')}`
+      : `${hi} ${T('지난번에 모은 선물은 그대로 있어. 걸으면서 오늘 이야기 들려줄래?', 'The treats you found last time are still yours. Tell me about today as you walk?')}`;
+  }
+  return friend().opening[playMode === 'talk' ? 'talk' : 'walk'][CONFIG.lang];
+};
 
 // Same risk words as the 2D demo (game.js). Used only to show the caregiver notice on screen;
 // Bada's spoken reply is handled by Claude's own safety instructions.
@@ -73,13 +96,21 @@ const el = {
   hint: document.querySelector('.chat__hint'),
 };
 
-// Static page text: Korean in the HTML, English in data-en / data-en-* attributes.
-if (!KO) {
-  document.title = 'Walk Together';
-  document.querySelectorAll('[data-en]').forEach((n) => { n.innerHTML = n.dataset.en; });
-  document.querySelectorAll('[data-en-aria-label]').forEach((n) => n.setAttribute('aria-label', n.dataset.enAriaLabel));
-  document.querySelectorAll('[data-en-placeholder]').forEach((n) => { n.placeholder = n.dataset.enPlaceholder; });
+// Static page text: Korean in the HTML, English in data-en / data-en-* attributes. The Korean is
+// kept in data-ko-* the first time, so the page can switch back.
+function paintStatic() {
+  const en = CONFIG.lang === 'en';
+  document.title = en ? 'Walk Together' : '함께 걷기';
+  document.documentElement.lang = CONFIG.lang;
+  const swap = (sel, read, write, enKey, koKey) => document.querySelectorAll(sel).forEach((n) => {
+    if (n.dataset[koKey] === undefined) n.dataset[koKey] = read(n);
+    write(n, en ? n.dataset[enKey] : n.dataset[koKey]);
+  });
+  swap('[data-en]', (n) => n.innerHTML, (n, v) => { n.innerHTML = v; }, 'en', 'ko');
+  swap('[data-en-aria-label]', (n) => n.getAttribute('aria-label') || '', (n, v) => n.setAttribute('aria-label', v), 'enAriaLabel', 'koAriaLabel');
+  swap('[data-en-placeholder]', (n) => n.placeholder, (n, v) => { n.placeholder = v; }, 'enPlaceholder', 'koPlaceholder');
 }
+if (CONFIG.lang !== 'ko') paintStatic();
 
 const history = []; // [{ role, content }] sent to the Worker
 let voiceOn = true;
@@ -103,7 +134,7 @@ function addBubble(role, text) {
   return body;
 }
 
-const STATUS_TEXT = {
+const STATUS_TEXT = () => ({
   'chat-only': T('대화 전용 모드', 'Chat-only mode'),
   connecting: T('3D 화면 연결 중…', 'Connecting to the 3D scene…'),
   connected: T('연결됨', 'Connected'),
@@ -118,13 +149,15 @@ const STATUS_TEXT = {
   queued: (n) => (n > 1
     ? T(`다른 분이 먼저 산책 중이에요. 대기 ${n}번째`, `Others are walking right now. You are #${n} in line`)
     : T('클라우드에서 3D 공원을 준비하는 중… (1~2분 걸릴 수 있어요)', 'Getting the 3D park ready in the cloud… (may take 1–2 minutes)')),
-};
+});
+let lastStatus = null;
 function setStatus(s, extra) {
   if (s === 'ended') {
     endWalk(extra);
     return;
   }
-  const t = STATUS_TEXT[s];
+  lastStatus = [s, extra];
+  const t = STATUS_TEXT()[s];
   el.status.textContent = typeof t === 'function' ? t(extra) : (t ?? s);
   el.status.hidden = !el.status.textContent;
   if (s === 'playing') streamPlaying = true;
@@ -149,17 +182,22 @@ function endWalk(reason) {
   stopGame();
   bridge?.stop?.();
   el.status.hidden = true;
-  const card = el.startOverlay.querySelector('.start__card');
-  card.querySelector('h2').textContent = T('산책을 잠시 쉬고 있어요', 'The walk is resting');
-  card.querySelector('p').textContent = reason
-    ? T(`3D 연결이 끝났어요 (${reason}). 다시 걸으려면 아래 버튼을 눌러 주세요.`, `The 3D session ended (${reason}). Press below to walk again.`)
-    : T('한동안 조용해서 3D 산책을 멈췄어요. 다시 걸으려면 아래 버튼을 눌러 주세요.',
-      'It was quiet for a while, so the 3D walk paused. Press below to walk again.');
-  el.start.textContent = T('🎤 다시 걷기', '🎤 Walk again');
-  el.startForm.classList.add('is-again');
-  el.startOverlay.hidden = false;
-  // The walk is over: the caregiver who gave an email still gets the report.
-  if (reportEmail && reportState === 'idle' && childTurns() >= 1) finishWalk();
+  againPaint = () => {
+    showAgainCard(T('산책을 잠시 쉬고 있어요', 'The walk is resting'), reason
+      ? T(`3D 연결이 끝났어요 (${reason}). 다시 걸으려면 아래 버튼을 눌러 주세요.`, `The 3D session ended (${reason}). Press below to walk again.`)
+      : T('한동안 조용해서 3D 산책을 멈췄어요. 모은 선물과 레벨은 그대로예요. 다시 걸으려면 아래 버튼을 눌러 주세요.',
+        'It was quiet for a while, so the 3D walk paused. Your treats and level are saved. Press below to walk again.'));
+    el.start.textContent = T('▶ 이어서 하기', '▶ Carry on');
+  };
+  againPaint();
+  // The walk is over: the caregiver who gave an email still gets the report (no film: the child
+  // has gone quiet or the connection ended).
+  if (reportEmail && reportState === 'idle' && childTurns() >= 1) {
+    finished = true;
+    el.finish.hidden = true;
+    el.reportPanel.hidden = false;
+    makeReport();
+  }
 }
 
 if (CONFIG.stream === 'e3ds') {
@@ -174,6 +212,32 @@ function isRisk(text) {
   const flat = text.replace(/\s/g, '');
   const lower = text.toLowerCase();
   return SAFETY_KO.some((w) => flat.includes(w)) || SAFETY_EN.some((w) => lower.includes(w));
+}
+
+// ---------- Balloon breathing (breathe.js) ----------
+// Claude starts a reply with [[breathe]] when the child is upset, angry, swearing or saying hurtful
+// things about themselves or others (prompt.ts). The marker is stripped from what is shown and
+// spoken; once the reply has been said, the balloon breathing overlay opens and listens to the
+// child's real breath. A short list of rough words is a backup in case Claude does not ask.
+const BREATHE_MARK = /\[\[\s*breathe\s*\]\]/i;
+const BREATHE_GAP_MS = 3 * 60 * 1000;
+const ROUGH_KO = ['씨발', '시발', 'ㅅㅂ', '씨바', '개새', '병신', 'ㅂㅅ', '존나', '좆', '닥쳐', '꺼져', '미친놈', '미친년',
+  '죽여버', '패버', '때려주고싶', '다싫어', '짜증나죽', '열받아', '빡쳐', '빡친', '나같은건', '나는바보', '내가싫어'];
+const ROUGH_EN = ['fuck', 'shit', 'bitch', 'shut up', 'i hate everyone', 'i hate myself', 'i hate you', 'stupid idiot'];
+let pendingBreathe = false;
+let breathing = false;
+let lastBreatheAt = 0;
+
+function visibleReply(raw, final) {
+  let t = raw.replace(/\[\[\s*breathe\s*\]\]\s*/gi, '');
+  if (!final) t = t.replace(/\[\[?[a-z\s]*\]?$/i, ''); // a marker still arriving
+  return t.replace(/^\s+/, '');
+}
+
+function isRough(text) {
+  const flat = text.replace(/\s/g, '');
+  const lower = text.toLowerCase();
+  return ROUGH_KO.some((w) => flat.includes(w)) || ROUGH_EN.some((w) => lower.includes(w));
 }
 
 // ---------- Conversation state (shown on the mic button) ----------
@@ -191,6 +255,8 @@ const VOICE_TEXT = {
   nomic: ['마이크를 쓸 수 없어요. 허용한 뒤 🎤 를 누르거나 ⌨️ 로 써 주세요', 'No microphone. Allow it and tap 🎤, or write with ⌨️'],
   error: ['연결이 잠깐 끊겼어요. 🎤 를 눌러 다시 말해 주세요', 'Connection hiccup. Tap 🎤 and say it again'],
   typing: ['글로 써서 보내 보세요 · 🎤 를 누르면 말로도 할 수 있어요', 'Write to {name} · tap 🎤 to talk instead'],
+  breathing: ['풍선을 부는 중이에요 · 마이크에 후우 불어 보세요', 'Blowing the balloon · blow into the microphone'],
+  film: ['', ''],
 };
 let state = 'off';
 
@@ -235,14 +301,34 @@ const speech = createSpeechOut({
   pageLang: CONFIG.lang,
   onStart(sentence) {
     touch();
+    showCaption(sentence);
+    document.querySelector('.app')?.classList.add('is-speaking');
     bridge?.send({ bada: 'speak_start', text: sentence });
     if (['off', 'starting', 'transcribing', 'thinking'].includes(state)) setState('speaking');
   },
   onIdle() {
     bridge?.send({ bada: 'speak_end' });
+    hideCaption(1500);
+    document.querySelector('.app')?.classList.remove('is-speaking');
     afterBadaTurn();
   },
 });
+
+// In the big screen the chat is folded away, so what the friend says shows as a caption over the
+// scene (the sentence being spoken).
+const captionEl = document.getElementById('stage-caption');
+let captionTimer = 0;
+function showCaption(text) {
+  if (!captionEl) return;
+  clearTimeout(captionTimer);
+  captionEl.textContent = text;
+  captionEl.hidden = false;
+}
+function hideCaption(afterMs = 0) {
+  if (!captionEl) return;
+  clearTimeout(captionTimer);
+  captionTimer = setTimeout(() => { captionEl.hidden = true; }, afterMs);
+}
 
 // Which voice reads a sentence: Korean if it has Hangul, English if it has Latin letters.
 function languageOf(text) {
@@ -259,11 +345,18 @@ function speak(sentence, forReply = replyId) {
 function stopSpeaking() {
   if (speech.busy) bridge?.send({ bada: 'speak_end' });
   speech.stop();
+  hideCaption();
 }
 
 // Once Bada has finished (reply fully streamed and spoken), it is the child's turn again.
 function afterBadaTurn() {
-  if (finished || replyStreaming || speech.busy) return;
+  if (finished || replyStreaming || speech.busy || breathing) return;
+  if (pendingBreathe) {
+    // Claude asked for balloon breathing ([[breathe]]): it starts once the reply has been said.
+    pendingBreathe = false;
+    runBreath('calm');
+    return;
+  }
   if (typing) {
     // The child is writing: the microphone opens only when 🎤 is tapped.
     if (!mic?.active) setState('paused', 'typing');
@@ -300,7 +393,7 @@ function takeSentences(buffer, flush) {
 // ---------- Speech in ----------
 
 function listen() {
-  if (finished) return;
+  if (finished || breathing) return;
   if (!mic) {
     setState('nomic');
     return;
@@ -342,23 +435,31 @@ async function converse(text, { typed = false } = {}) {
   addBubble('user', text);
   history.push({ role: 'user', content: text });
 
-  if (isRisk(text)) {
+  const risk = isRisk(text);
+  if (risk) {
     el.safety.hidden = false;
     bridge?.send({ bada: 'safety' });
   }
+  // Rough words: Claude is told so (it usually offers balloon breathing itself); if it does not,
+  // the page starts it anyway after the reply (at most every few minutes; never over safety).
+  const rough = !risk && isRough(text) && Date.now() - lastBreatheAt > BREATHE_GAP_MS;
+  const notes = gameNotes();
+  if (rough) notes.push('아이가 화가 나서 거친 말을 했어. 혼내지 말고 마음을 알아준 뒤, 같이 풍선 숨쉬기를 하자고 해 줘.');
 
   setState('thinking');
   setReplyStreaming(true);
   const id = ++replyId;
   const body = addBubble('assistant', '…');
   let reply = '';
+  let raw = '';
+  let used = 0; // characters of the shown reply already handed to speech
   let pending = '';
 
   try {
     const res = await fetch(`${CONFIG.worker}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: history, character: friendId, notes: gameNotes() }),
+      body: JSON.stringify({ messages: history, character: friendId, mode: playMode, notes, profile, memory: progress.memory, level: fstate.level, visits: progress.visits }),
     });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
@@ -367,16 +468,22 @@ async function converse(text, { typed = false } = {}) {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      const chunk = decoder.decode(value, { stream: true });
-      reply += chunk;
-      pending += chunk;
-      body.textContent = reply;
+      raw += decoder.decode(value, { stream: true });
+      // [[breathe]] (Claude's cue to start balloon breathing) is never shown or spoken.
+      reply = visibleReply(raw, false);
+      pending += reply.slice(used);
+      used = reply.length;
+      body.textContent = reply || '…';
       el.log.scrollTop = el.log.scrollHeight;
       const { sentences, rest } = takeSentences(pending, false);
       sentences.forEach((s) => speak(s, id));
       pending = rest;
     }
+    reply = visibleReply(raw, true);
+    pending += reply.slice(used);
+    body.textContent = reply || '…';
     takeSentences(pending, true).sentences.forEach((s) => speak(s, id));
+    if ((BREATHE_MARK.test(raw) || rough) && !risk && !finished) pendingBreathe = true;
   } catch (err) {
     console.error(err);
     reply = T('미안, 지금은 연결이 잘 안 돼. 잠시 후에 다시 말해 줄래?',
@@ -660,6 +767,91 @@ function returnFocusToScene(control) {
   bridge?.focus?.(); // the cloud player is an iframe and only gets keys while focused
 }
 
+// ---------- Page language (the proposal site's 한/EN switch) ----------
+// The site tells this page (in its iframe) with an 'rb-lang' event. Before the walk starts the page
+// simply reloads in the other language (nothing is lost: the cloud stream opens only on start);
+// during a walk everything switches in place, so the stream and the conversation carry on.
+// The friend answers in whatever language the child speaks either way.
+let againPaint = null; // repaints the "다시 하기" card in the current language
+
+function setPageLang(lang) {
+  lang = lang === 'en' ? 'en' : 'ko';
+  if (lang === CONFIG.lang) return;
+  if (!started) {
+    const u = new URL(location.href);
+    if (lang === 'en') u.searchParams.set('lang', 'en');
+    else u.searchParams.delete('lang');
+    location.replace(u.href);
+    return;
+  }
+  CONFIG.lang = lang;
+  paintStatic();
+  renderFriendPicker();
+  hud.setLang?.(lang);
+  hud.setFriend(friendWithLevel());
+  applyMode();
+  if (state !== 'off') setState(state);
+  if (lastStatus) setStatus(...lastStatus);
+  // Texts that changed after load (the static pass would put the first version back).
+  el.voice.textContent = voiceOn ? T('🔊 목소리 켬', '🔊 Voice on') : T('🔈 목소리 끔', '🔈 Voice off');
+  if (!finished) el.finish.textContent = T('⏸ 잠시 쉬기', '⏸ Take a break');
+  setBig(appEl.classList.contains('is-big'));
+  againPaint?.();
+}
+addEventListener('rb-lang', (e) => setPageLang(e.detail));
+
+// ---------- Big screen (⛶ on the scene) ----------
+// Phones show little of the scene next to the chat. The big screen folds the chat down to the
+// microphone (the friend's words become captions) and asks for real full screen where the browser
+// has it (Android, desktop; inside the site's iframe too, which allows it), turning a phone sideways
+// if it can. iPhone Safari has no full screen for pages, so there it is the big layout alone.
+// ?big=1 opens in it (the site's "전체 화면" button uses that on iPhone); the site can also switch
+// it from outside with an 'rb-big' event on this window.
+const appEl = document.querySelector('.app');
+const bigBtn = document.getElementById('big-btn');
+let bigByFullscreen = false;
+const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+const canFullscreen = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+
+function setBig(on) {
+  appEl.classList.toggle('is-big', on);
+  bigBtn?.setAttribute('aria-pressed', String(on));
+  if (bigBtn) bigBtn.textContent = on ? '↙' : '⛶';
+  bigBtn?.setAttribute('aria-label', on ? T('작게 보기', 'Smaller screen') : T('크게 보기', 'Big screen'));
+}
+
+async function toggleBig() {
+  const on = !appEl.classList.contains('is-big');
+  setBig(on);
+  if (on && canFullscreen() && !fullscreenElement()) {
+    try {
+      const root = document.documentElement;
+      await (root.requestFullscreen ? root.requestFullscreen({ navigationUI: 'hide' }) : root.webkitRequestFullscreen());
+      bigByFullscreen = true;
+      // A walk is easier to see sideways; only some phones allow turning the screen (and only in
+      // full screen), so a refusal is fine.
+      if (matchMedia('(orientation: portrait)').matches) await screen.orientation?.lock?.('landscape').catch(() => {});
+    } catch { /* the big layout still applies */ }
+  } else if (!on && fullscreenElement()) {
+    bigByFullscreen = false;
+    try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch { /* ignore */ }
+  }
+}
+
+bigBtn?.addEventListener('click', () => {
+  toggleBig();
+  returnFocusToScene(bigBtn); // Space or arrows must walk, not press this button again
+});
+['fullscreenchange', 'webkitfullscreenchange'].forEach((type) => document.addEventListener(type, () => {
+  // Leaving full screen (back gesture, Esc) also leaves the big screen it was opened with.
+  if (!fullscreenElement() && bigByFullscreen) {
+    bigByFullscreen = false;
+    setBig(false);
+  }
+}));
+addEventListener('rb-big', (e) => setBig(!!e.detail));
+if (new URLSearchParams(location.search).get('big') === '1') setBig(true);
+
 window.addEventListener('keydown', (e) => {
   const control = e.target.closest?.('.chat select, .chat button');
   if (control && !e.altKey && !e.ctrlKey && !e.metaKey &&
@@ -672,14 +864,23 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------- The friend and the walk game ----------
-// On the start card the child picks a friend (big emoji cards). When the walk starts, the page
-// says hello to Unreal (repeating until it answers, since a cloud build may still be loading);
-// a build that knows the game answers "ready" with "touch,game", walks the chosen friend along and
-// then reports items found, the score and the poop game. Older builds never answer that way, and
-// then the page simply has no HUD or touch controls.
+// After the caregiver card the child picks a friend (portrait cards) and how to play: 함께 걷기 or
+// 대화 하기. When the walk starts, the page says hello to Unreal (repeating until it answers, since a
+// cloud build may still be loading); a build that knows the game answers "ready" with its
+// abilities ("touch,game,collect,…") and then reports the treasure hunt: treats found (10 of each
+// kind hidden in the park), brooms earned, poops, the friend's energy, balloons to blow, and finally
+// the meeting with the friend. Older builds never answer that way, and then the page simply has no
+// HUD or touch controls.
 
 const SESSION = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const hud = createHud({ stage: el.stage, lang: CONFIG.lang });
+const shelf = createShelf({ stage: el.stage, kinds: COLLECT_KINDS, lang: () => CONFIG.lang });
+const breath = createBreath({
+  stage: el.stage,
+  lang: () => CONFIG.lang,
+  send: (msg) => bridge?.send(msg),
+  deviceId: () => currentDeviceId(),
+});
 const touchPad = createTouchControls({
   stage: el.stage,
   lang: CONFIG.lang,
@@ -687,9 +888,20 @@ const touchPad = createTouchControls({
   onUse: touch, // walking counts as activity for the cloud idle timer
 });
 let ueReady = false;
+let ueCaps = [];
 let helloTimer = 0;
 let streamPlaying = false;
-const game = { score: 0, found: 0, lastItem: '', events: [] };
+const game = {
+  score: 0, found: 0, lastItem: '', events: [],
+  have: {}, total: 10, tools: 0, balloons: 0, energy: 100, stale: 0, allFound: false, met: false,
+};
+// How the child plays (picked on the choice screen after the caregiver card):
+//   'walk' = 함께 걷기: find the treats hidden in the park (10 of each), clean up poops, then meet
+//            the friend, who waits at the end of the walk (it no longer follows the child)
+//   'talk' = 대화 하기: the friend stands facing the child; no game, a bigger chat and captions
+let playMode = 'walk';
+
+const friendImg = (id) => `media/friend-${id}.jpg`;
 
 function renderFriendPicker() {
   const box = document.getElementById('friend-pick');
@@ -701,8 +913,9 @@ function renderFriendPicker() {
     b.className = 'friend';
     b.style.setProperty('--friend', f.color);
     b.setAttribute('aria-pressed', String(id === friendId));
-    b.innerHTML = `<span class="friend__emoji" aria-hidden="true">${f.emoji}</span>` +
-      `<span class="friend__name">${f.name[CONFIG.lang]}</span>` +
+    b.innerHTML = `<img class="friend__img" src="${friendImg(id)}" alt="" width="240" height="300">` +
+      `<span class="friend__name">${f.emoji} ${f.name[CONFIG.lang]}</span>` +
+      (progress.friends[id]?.level > 1 || progress.friends[id]?.cleaned ? `<span class="friend__level">Lv.${progress.friends[id].level}</span>` : '') +
       `<span class="friend__about">${f.about[CONFIG.lang]}</span>`;
     b.addEventListener('click', () => {
       friendId = id;
@@ -715,11 +928,29 @@ function renderFriendPicker() {
 }
 
 // The chosen friend everywhere on the page (HUD, status texts; Unreal on the next hello).
+const friendWithLevel = () => ({ ...friend(), name: { ko: `${friend().name.ko} Lv.${fstate.level}`, en: `${friend().name.en} Lv.${fstate.level}` } });
 function applyFriend() {
-  hud.setFriend(friend());
+  fstate = friendState(progress, friendId);
+  hud.setFriend(friendWithLevel());
   document.documentElement.style.setProperty('--friend', friend().color);
+  const portrait = document.getElementById('talk-portrait');
+  if (portrait) portrait.src = friendImg(friendId);
   if (ueReady) bridge?.send({ bada: 'character', value: friendId });
   if (state !== 'off') setState(state);
+}
+
+// 함께 걷기 / 대화 하기 (the page layout follows: .app.is-talk has a bigger chat and captions).
+function applyMode() {
+  appEl.classList.toggle('is-talk', playMode === 'talk');
+  appEl.classList.toggle('is-walk', playMode === 'walk');
+  appEl.classList.toggle('no-stream', CONFIG.stream === 'none' || !bridge);
+  if (el.hint) {
+    el.hint.textContent = playMode === 'talk'
+      ? T('말을 마치면 친구가 대답해요 · 영어로 말해도 돼요', 'Just talk — your friend answers when you pause · Korean works too')
+      : T('방향키로 걸으며 공원에 숨은 선물을 모아요 · 말을 마치면 친구가 대답해요',
+        'Walk with the arrow keys and find the hidden treats · your friend answers when you pause');
+  }
+  if (ueReady) bridge?.send({ bada: 'mode', value: playMode });
 }
 
 function startGame() {
@@ -732,10 +963,15 @@ function startGame() {
       return;
     }
     // The cloud player drops messages until the build listens; the studio stream until it plays.
-    if (streamPlaying || CONFIG.stream === 'e3ds') bridge?.send({ bada: 'hello', session: SESSION, character: friendId });
+    if (streamPlaying || CONFIG.stream === 'e3ds') bridge?.send({ bada: 'hello', session: SESSION, character: friendId, mode: playMode, progress: savedHunt() });
   };
   hello();
   helloTimer = setInterval(hello, 1500);
+}
+
+// The hunt so far for this friend (progress.js), so Unreal places only the treats still hidden.
+function savedHunt() {
+  return { have: fstate.have, tools: fstate.tools, balloons: fstate.balloons, score: fstate.score, energy: fstate.energy };
 }
 
 function stopGame() {
@@ -743,13 +979,22 @@ function stopGame() {
   helloTimer = 0;
   touchPad.disable();
   hud.hide();
+  shelf.hide();
+  breath.cancel();
 }
 
-// What just happened in the game, for the friend's replies (Worker /chat `notes`).
+// The treasure hunt in words, for the friend's replies (Worker /chat `notes`).
+const itemName = (k) => ITEMS[k]?.[CONFIG.lang] || k;
 function gameNotes() {
-  if (!ueReady) return [];
+  if (!ueReady || playMode !== 'walk') return [];
   const notes = [];
-  if (game.found) {
+  if (ueCaps.includes('collect')) {
+    const parts = COLLECT_KINDS.map((k) => `${ITEMS[k].ko} ${game.have[k] || 0}/${game.total}`);
+    notes.push(`모은 선물: ${parts.join(', ')}. 빗자루 ${game.tools}개, 불어서 날려 보낸 풍선 ${game.balloons}개, 점수 ${game.score}점, 네 기운 ${game.energy}/100.`);
+    if (game.stale) notes.push(`공원에 오래 치우지 않은 똥이 ${game.stale}개 있어서 네 기운이 빠지고 있어.`);
+    if (game.met) notes.push('아이가 선물을 다 모아서 드디어 너를 만났어.');
+    else if (game.allFound) notes.push('아이가 선물을 전부 모았어! 이제 너를 만나러 오는 중이야.');
+  } else if (game.found) {
     notes.push(`아이가 지금까지 아이템 ${game.found}개를 주워서 점수가 ${game.score}점이야. 방금 주운 건 ${game.lastItem}.`);
   }
   return notes.concat(game.events.slice(-4));
@@ -761,11 +1006,12 @@ function noteEvent(text) {
 
 // The friend says something about the game: always in the bubble over the scene and the chat log;
 // aloud only when that does not cut into the conversation (nobody is talking or thinking).
-function announce(line) {
-  const text = line[CONFIG.lang];
+function announce(line, vars = {}) {
+  let text = line[CONFIG.lang];
+  for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, v);
   hud.say(`${friend().emoji} ${text}`);
   addBubble('game', text);
-  if (!voiceOn || finished || walkEnded || replyStreaming || speech.busy) return;
+  if (!voiceOn || finished || walkEnded || replyStreaming || speech.busy || breathing) return;
   if (state !== 'listening') return; // talking, thinking, typing or paused: just the bubble
   mic?.pause();
   bridge?.send({ bada: 'listen_end' });
@@ -773,10 +1019,51 @@ function announce(line) {
   speak(text, -2); // when it ends, afterBadaTurn() listens again
 }
 
+// The breathing overlay takes the microphone: the conversation pauses (nothing is sent to speech
+// recognition) and resumes when the balloon is done or closed.
+async function runBreath(kind, opts = {}) {
+  if (breathing || finished || walkEnded) return 'cancel';
+  breathing = true;
+  lastBreatheAt = Date.now();
+  if (mic?.active) {
+    mic.pause();
+    bridge?.send({ bada: 'listen_end' });
+  }
+  if (!speech.busy) setState('paused', 'breathing');
+  touch();
+  let result = 'cancel';
+  try {
+    result = kind === 'balloon'
+      ? await breath.balloon({ id: opts.id, color: friend().color })
+      : await breath.calm({ color: friend().color });
+  } finally {
+    breathing = false;
+    touch();
+  }
+  if (kind === 'calm') {
+    if (result === 'done') {
+      noteEvent('아이와 같이 풍선 숨쉬기를 세 번 다 했어. 그리고 네가 "지금 마음은 좀 어때?" 하고 물었어.');
+      const line = { ko: '정말 잘했어. 숨을 쉬고 나니까 지금 마음은 좀 어때?', en: 'You did so well. How does your heart feel now?' };
+      addBubble('assistant', line[CONFIG.lang]);
+      if (voiceOn && !finished) {
+        setState('speaking');
+        speak(line[CONFIG.lang], -4); // listening resumes when it has been said
+        return result;
+      }
+    } else {
+      noteEvent('풍선 숨쉬기를 하다가 아이가 그만하고 싶어 했어. 괜찮다고 해 줘.');
+    }
+  }
+  afterBadaTurn();
+  if (!speech.busy && !replyStreaming && mic && !mic.active && !typing && !finished) listen();
+  return result;
+}
+
 // Unreal's responses. The cloud player may deliver the same response twice, so an identical
 // message within a second is ignored (every real game event carries a new score or value).
 let lastRaw = '';
 let lastRawAt = 0;
+let needToolAt = 0;
 function onUnrealMessage(raw) {
   let msg = raw;
   if (typeof msg === 'string') {
@@ -794,17 +1081,36 @@ function onUnrealMessage(raw) {
       const caps = String(msg.value || '').split(',');
       if (!caps.includes('game') || ueReady) return;
       ueReady = true;
+      ueCaps = caps;
       clearInterval(helloTimer);
       helloTimer = 0;
-      hud.setFriend(friend());
+      bridge?.send({ bada: 'mode', value: playMode });
+      if (playMode === 'talk') break; // no game, HUD or touch walking while talking face to face
+      hud.setFriend(friendWithLevel());
       hud.setScore(Number(msg.score) || 0);
       hud.show();
+      if (caps.includes('collect')) shelf.show();
       if (caps.includes('touch') && prefersTouch()) {
         touchPad.enable();
-        if (el.hint) el.hint.textContent = T('왼쪽을 밀면 걷고, 오른쪽을 밀면 둘러봐요 · 반짝이는 선물을 주워 봐요!', 'Slide left to walk, slide right to look · pick up the shiny treats!');
+        if (el.hint) el.hint.textContent = T('왼쪽을 밀면 걷고, 오른쪽을 밀면 둘러봐요 · 숨은 선물을 찾아봐요!', 'Slide left to walk, slide right to look · find the hidden treats!');
       } else if (el.hint) {
-        el.hint.textContent = T('방향키로 걷고 마우스로 둘러봐요 · 반짝이는 선물을 주워 봐요!', 'Walk with the arrow keys, look with the mouse · pick up the shiny treats!');
+        el.hint.textContent = T('방향키로 걷고 마우스로 둘러봐요 · 숨은 선물을 찾아봐요!', 'Walk with the arrow keys, look with the mouse · find the hidden treats!');
       }
+      if (caps.includes('meet')) announce(GAME_LINES.hunt);
+      break;
+    }
+    case 'collection': {
+      const have = msg.value && typeof msg.value === 'object' ? msg.value : {};
+      game.have = Object.fromEntries(COLLECT_KINDS.map((k) => [k, Math.max(0, Number(have[k]) || 0)]));
+      game.total = Number(msg.total) || game.total;
+      game.tools = Number(msg.tools) || 0;
+      if (msg.balloons !== undefined) game.balloons = Number(msg.balloons) || 0;
+      if (msg.score !== undefined) game.score = Number(msg.score) || game.score;
+      shelf.set(game.have, game.balloons);
+      hud.setScore(game.score);
+      Object.assign(fstate, { have: { ...game.have }, tools: game.tools, balloons: game.balloons, score: game.score });
+      saveSoon();
+      hud.setCollection?.(game.have, game.total, game.tools);
       break;
     }
     case 'item': {
@@ -816,28 +1122,73 @@ function onUnrealMessage(raw) {
         game.lastItem = ITEMS[kind]?.ko || kind;
       }
       hud.item(kind, points, game.score);
-      if (kind === 'poop' || kind === 'golden_poop') noteEvent(`아이가 친구(너)의 ${kind === 'golden_poop' ? '황금똥' : '똥'}을 치워 줬어.`);
+      if (COLLECT_KINDS.includes(kind)) shelf.bump(kind);
+      if (kind === 'poop' || kind === 'golden_poop') {
+        noteEvent(`아이가 빗자루로 공원의 ${kind === 'golden_poop' ? '황금똥' : '똥'}을 깨끗이 치웠어.`);
+        // Every third cleaned poop (the toilet emptied three times) the friend grows a level.
+        if (addClean(fstate)) {
+          hud.setFriend(friendWithLevel());
+          hud.levelUp?.(fstate.level);
+          noteEvent(`아이가 똥을 세 번 치워 줘서 네가 레벨 ${fstate.level}로 자랐어!`);
+          announce(GAME_LINES.levelUp, { level: String(fstate.level) });
+        }
+        fstate.score = game.score;
+        saveProgress(progress);
+      }
+      if (kind === 'balloon') {
+        noteEvent('아이가 똥을 치우고 받은 풍선을 자기 숨으로 빵빵하게 불어서 하늘로 날려 보냈어.');
+        announce(GAME_LINES.balloonDone);
+      }
       touch();
       break;
     }
-    case 'poop_meter':
-      hud.setMeter(msg.value);
-      break;
-    case 'poop_urge':
-      hud.urge(msg.value);
-      noteEvent('친구(너)가 똥이 마려워서 아이와 함께 화장실을 찾기 시작했어.');
-      announce(msg.toilet === false ? GAME_LINES.urgeNoToilet : GAME_LINES.urge);
-      break;
-    case 'poop_done': {
-      const how = String(msg.value || 'ground');
-      game.score = Number(msg.score) || game.score;
-      hud.poopDone(how, game.score);
-      noteEvent(how === 'toilet'
-        ? '아이와 같이 화장실에 제때 도착해서 친구(너)가 시원하게 볼일을 봤어.'
-        : `친구(너)가 화장실까지 못 참고 길에 ${how === 'golden' ? '황금똥' : '똥'}을 싸 버렸어. 조금 부끄러워.`);
-      announce(how === 'toilet' ? GAME_LINES.toilet : how === 'golden' ? GAME_LINES.golden : GAME_LINES.ground);
+    case 'tool_earned': {
+      const kind = String(msg.value || '');
+      game.tools = Number(msg.tools) || game.tools + 1;
+      hud.toolEarned?.(kind, game.tools);
+      noteEvent(`아이가 ${ITEMS[kind]?.ko || kind}을(를) 10개 다 모아서 빗자루를 얻었어.`);
+      announce(GAME_LINES.toolEarned, { item: itemName(kind) });
       break;
     }
+    case 'need_tool':
+      hud.needTool?.();
+      if (Date.now() - needToolAt > 20000) {
+        needToolAt = Date.now();
+        announce(GAME_LINES.needTool);
+      }
+      break;
+    case 'poop_new':
+      noteEvent(msg.value === 'golden' ? '공원에 반짝이는 황금똥이 나타났어.' : '공원 길에 누가 똥을 싸 놓고 갔어.');
+      break;
+    case 'energy': {
+      const value = Math.max(0, Math.min(100, Number(msg.value) || 0));
+      const stale = Number(msg.stale) || 0;
+      if (stale > game.stale) announce(GAME_LINES.stale);
+      if (value < 40 && game.energy >= 40) announce(GAME_LINES.tired);
+      if (value >= 70 && game.energy < 40 && !stale) announce(GAME_LINES.energyBack);
+      game.energy = value;
+      game.stale = stale;
+      fstate.energy = value;
+      saveSoon();
+      hud.setEnergy?.(value, stale);
+      break;
+    }
+    case 'balloon_found':
+      announce(GAME_LINES.balloonFound);
+      runBreath('balloon', { id: msg.id });
+      break;
+    case 'all_found':
+      if (game.allFound) break;
+      game.allFound = true;
+      hud.meet?.(friend());
+      noteEvent('아이가 공원의 선물을 전부 모았어! 이제 너를 만나러 와.');
+      announce(GAME_LINES.allDone);
+      break;
+    case 'met':
+      if (game.met || finished) break;
+      game.met = true;
+      finishWalk({ ending: 'end' });
+      break;
     default:
       break;
   }
@@ -863,38 +1214,102 @@ function reportStatus(text, kind = '') {
   el.reportStatus.className = 'report__status' + (kind ? ` is-${kind}` : '');
 }
 
-async function finishWalk() {
-  if (reportState === 'working') return;
+// Ending the walk with a short film (film.js):
+//   'end' — every treat found and the friend met: the child and the friend turn into light and fly
+//           up into the sunset together (media/films/end-<friend>.mp4)
+//   'bye' — the walk ends before that (🏁, or 대화 하기 finished): the friend waves "나중에 또 봐"
+//           (media/films/bye-<friend>.mp4)
+// The heart report is written while the film plays and shown after it.
+let filmPlaying = false;
+
+async function finishWalk({ ending = 'bye' } = {}) {
+  if (reportState === 'working' || filmPlaying) return;
   if (reportState === 'done' && lastReport) { el.reportPanel.hidden = false; return; }
-  if (childTurns() < 1) {
-    addBubble('system', T('친구와 한마디라도 나눈 뒤에 리포트를 만들 수 있어요.', 'Say something to your friend first, then I can make the report.'));
-    return;
-  }
-  reportState = 'working';
+  const talked = childTurns() >= 1;
   finished = true; // no more listening
   walkEnded = true; // the quiet-spell timer stops; "다시 걷기" starts over
+  pendingBreathe = false;
   mic?.pause();
   stopSpeaking();
-  setState('paused');
+  setState('paused', 'film');
   bridge?.send({ bada: 'speak_end' });
   stopGame();
   bridge?.stop?.(); // the cloud stream bills by the minute
   el.finish.hidden = true;
-  const bye = T('오늘 같이 걸어 줘서 고마워. 네 마음 이야기, 잘 들었어. 또 만나!', 'Thank you for walking with me today. I loved hearing about your day. See you again!');
+  const bye = ending === 'end'
+    ? T('드디어 만났다! 선물을 다 모아 줘서 정말 고마워. 우리 같이 반짝반짝 날아가자!',
+      'We finally meet! Thank you for finding every treat. Let us fly up together, all sparkly!')
+    : T('오늘 같이 있어 줘서 고마워. 네 마음 이야기, 잘 들었어. 나중에 또 봐!',
+      'Thank you for being with me today. I loved hearing about your day. See you later!');
   addBubble('assistant', bye);
-  speak(bye);
+  if (talked) makeReport(); // written while the film plays
 
+  filmPlaying = true;
+  await playFilm({
+    src: filmSrc(ending, friendId),
+    poster: filmSrc(ending, friendId).replace(/\.mp4$/, '.jpg'),
+    caption: ending === 'end'
+      ? T('🎉 선물을 다 모았어요! 함께 반짝반짝 날아가요 ✨', '🎉 You found every treat! Flying up together ✨')
+      : T(`${friend().emoji} 나중에 또 봐! 👋`, `${friend().emoji} See you later! 👋`),
+    lang: CONFIG.lang,
+    onStart: () => { if (voiceOn) speak(bye, -5); },
+  });
+  filmPlaying = false;
+
+  // Every treat found: this park is done. The next park (a new map) is not built yet, so the next
+  // visit starts a fresh hunt in the same park; the friend's level and memories carry on.
+  if (ending === 'end') {
+    fstate.rounds = (Number(fstate.rounds) || 0) + 1;
+    fstate.parks = (Number(fstate.parks) || 0) + 1;
+    fstate.have = {};
+    fstate.energy = 100;
+  }
+  saveProgress(progress);
+
+  // Behind the report (or on its own): the card to come back with.
+  againPaint = () => {
+    const lv = `${friend().emoji} ${friendName()} Lv.${fstate.level}`;
+    showAgainCard(
+      ending === 'end' ? T('🎉 선물을 모두 모았어요!', '🎉 You found every treat!') : T('⏸ 잠시 쉬어 가요', '⏸ Taking a break'),
+      ending === 'end'
+        ? T(`🗺️ 다음 공원은 곧 열려요! 그때까지는 이 공원에 새 선물이 숨겨져 있어요. 기다리고 있을게요 · ${lv}`,
+          `🗺️ The next park opens soon! Until then, new treats are hidden in this park. ${lv} will be waiting.`)
+        : T(`모은 선물과 레벨은 그대로 남아 있어요. 언제든 이어서 해요! 기다리고 있을게요 · ${lv}`,
+          `Your treats and level are saved. Come back any time and carry on! ${lv} will be waiting.`),
+    );
+    el.start.textContent = T('▶ 이어서 하기', '▶ Carry on');
+  };
+  againPaint();
+  if (talked) el.reportPanel.hidden = false;
+}
+
+// The caregiver card again, as "다시 하기" (a reload starts a fresh session).
+function showAgainCard(title, text) {
+  const card = el.startOverlay.querySelector('.start__card');
+  card.querySelector('h2').textContent = title;
+  card.querySelector('.start__lead').textContent = text;
+  el.start.textContent = T('🎤 다시 하기', '🎤 Play again');
+  el.startForm.classList.add('is-again');
+  showStep('care');
+  el.startOverlay.hidden = false;
+}
+
+async function makeReport() {
+  reportState = 'working';
   el.reportBody.innerHTML = `<div class="report__loading"><i></i>${T('친구와 나눈 이야기를 읽고 마음 리포트를 만들고 있어요… (30초쯤 걸려요)', 'Reading the talk with your friend and writing the heart report… (about 30 seconds)')}</div>`;
   reportStatus('');
-  el.reportPanel.hidden = false;
-
   try {
     const res = await fetch(`${CONFIG.worker}/report`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: reportEmail || undefined, consent: !!reportEmail, lang: CONFIG.lang, messages: history }),
+      body: JSON.stringify({ email: reportEmail || undefined, consent: !!reportEmail, lang: CONFIG.lang, messages: history, profile }),
     });
     const data = await res.json().catch(() => ({}));
+    // The friend's note of today for next time (이어 하기), kept on this device only.
+    if (data.memory) {
+      addMemory(progress, data.memory);
+      saveProgress(progress);
+    }
     if (!res.ok || !data.report) {
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;
@@ -921,7 +1336,14 @@ async function finishWalk() {
 
 el.finish?.addEventListener('click', () => {
   el.finish.blur();
-  finishWalk();
+  // After a failed report the button retries it (the walk is already over).
+  if (finished && reportState === 'idle' && childTurns() >= 1) {
+    el.finish.hidden = true;
+    el.reportPanel.hidden = false;
+    makeReport();
+    return;
+  }
+  finishWalk({ ending: 'bye' });
 });
 el.reportClose?.addEventListener('click', () => {
   el.reportPanel.hidden = true;
@@ -937,10 +1359,10 @@ el.reportAgain?.addEventListener('click', () => location.reload());
 addEventListener('pagehide', () => {
   if (!reportEmail || reportState !== 'idle' || childTurns() < 2) return;
   let messages = history.slice(-40);
-  let body = JSON.stringify({ email: reportEmail, consent: true, lang: CONFIG.lang, messages });
+  let body = JSON.stringify({ email: reportEmail, consent: true, lang: CONFIG.lang, messages, profile });
   while (new Blob([body]).size > 60000 && messages.length > 4) {
     messages = messages.slice(4);
-    body = JSON.stringify({ email: reportEmail, consent: true, lang: CONFIG.lang, messages });
+    body = JSON.stringify({ email: reportEmail, consent: true, lang: CONFIG.lang, messages, profile });
   }
   if (navigator.sendBeacon?.(`${CONFIG.worker}/report`, new Blob([body], { type: 'text/plain' }))) reportState = 'done';
 });
@@ -948,8 +1370,17 @@ addEventListener('pagehide', () => {
 // Typing the email must not also walk the character (Pixel Streaming reads keys on `document`).
 ['keydown', 'keyup', 'keypress'].forEach((type) => el.startForm?.addEventListener(type, (e) => e.stopPropagation()));
 
-// A click is needed before the browser lets the page speak, play the stream or use the mic.
-el.startForm.addEventListener('submit', async (e) => {
+// The start is two screens: the caregiver card (optional email for the heart report), then the
+// choice screen like the original design art — the three friends and two big buttons,
+// "대화 하기" and "함께 걷기". Pressing one of those starts (a tap is needed before the browser
+// lets the page speak, play the stream or use the microphone).
+function showStep(step) {
+  el.startOverlay.dataset.step = step;
+  document.getElementById('start-care').hidden = step !== 'care';
+  document.getElementById('start-choose').hidden = step !== 'choose';
+}
+
+el.startForm.addEventListener('submit', (e) => {
   e.preventDefault();
   if (walkEnded) {
     location.reload(); // a fresh walk: new stream session, new conversation
@@ -968,16 +1399,65 @@ el.startForm.addEventListener('submit', async (e) => {
   }
   el.startError.hidden = true;
   reportEmail = email;
+  const age = Number(document.getElementById('child-age')?.value) || undefined;
+  const gender = document.getElementById('child-gender')?.value || undefined;
+  profile = { ...(age ? { age } : {}), ...(gender ? { gender } : {}) };
+  // Kept on this device only when asked (for "이어 하기"); otherwise anything kept before is dropped.
+  progress.caregiver = document.getElementById('remember-me')?.checked
+    ? { email, consent: !!(email && el.consent.checked), ...profile }
+    : null;
+  saveProgress(progress);
+  unlockAudio(); // a tap: unlock sound already
+  renderFriendPicker();
+  showStep('choose');
+  document.getElementById('start-choose')?.querySelector('.friend[aria-pressed="true"]')?.focus();
+});
+
+// Coming back: the caregiver card is filled in from what this device remembers.
+(function restoreCaregiver() {
+  const c = progress.caregiver;
+  const forget = document.getElementById('forget-btn');
+  const known = progress.visits > 0 || c || progress.memory.length;
+  if (c) {
+    if (c.email) el.email.value = c.email;
+    el.consent.checked = !!c.consent;
+    if (c.age) document.getElementById('child-age').value = String(c.age);
+    if (c.gender) document.getElementById('child-gender').value = c.gender;
+    document.getElementById('remember-me').checked = true;
+  }
+  if (progress.visits > 0) {
+    el.startOverlay.querySelector('#start-care h2').textContent = T('다시 만나서 반가워요! 🐻🐱🦉', 'Welcome back! 🐻🐱🦉');
+  }
+  if (forget && known) {
+    forget.hidden = false;
+    forget.addEventListener('click', () => {
+      forgetProgress();
+      location.reload();
+    });
+  }
+})();
+document.getElementById('choose-back')?.addEventListener('click', () => showStep('care'));
+['keydown', 'keyup', 'keypress'].forEach((type) => document.getElementById('start-choose')?.addEventListener(type, (e) => e.stopPropagation()));
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => beginWalk(b.dataset.mode)));
+
+async function beginWalk(mode) {
+  if (started) return;
+  playMode = mode === 'talk' ? 'talk' : 'walk';
+  applyMode();
   el.startForm.classList.add('is-again');
   el.finish.hidden = false;
+  // Not an end but a break: progress stays on this device, and the caregiver gets the report.
+  el.finish.textContent = T('⏸ 잠시 쉬기', '⏸ Take a break');
   started = true;
+  progress.visits++;
+  saveProgress(progress);
   touch();
   unlockAudio(); // inside the tap: phones allow sound from now on
   el.startOverlay.hidden = true;
   applyFriend();
   bridge?.play();
   startGame();
-  el.start.blur();
+  document.activeElement?.blur?.();
   // The greeting comes first in the log and the history even while the browser is still asking
   // for the microphone: a child may already be typing (⌨️) during that prompt.
   addBubble('assistant', opening());
@@ -992,7 +1472,7 @@ el.startForm.addEventListener('submit', async (e) => {
   if (!micReady) addBubble('system', T(
     '친구와 말로 이야기하려면 마이크가 필요해요. 주소창 옆의 마이크 아이콘에서 허용한 뒤 아래 🎤 를 누르거나, 위의 ⌨️ 키보드로 써 주세요.',
     'To talk with your friend, allow the microphone from the icon next to the address bar and tap 🎤 below, or write with ⌨️ above.'));
-});
+}
 
 (async () => {
   document.documentElement.lang = CONFIG.lang;
@@ -1006,6 +1486,7 @@ el.startForm.addEventListener('submit', async (e) => {
   // Local testing only: send raw messages to Unreal from the console, e.g.
   // __bada.send({ bada: 'config', poopMeters: 20 }).
   if (['localhost', '127.0.0.1'].includes(location.hostname)) {
-    window.__bada = { send: (msg) => bridge?.send(msg), game, get ready() { return ueReady; } };
+    // recv(msg) plays a message as if Unreal had sent it (page tests without a build).
+    window.__bada = { send: (msg) => bridge?.send(msg), recv: (msg) => onUnrealMessage(msg), calm: () => runBreath('calm'), game, progress, get ready() { return ueReady; } };
   }
 })();

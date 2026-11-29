@@ -35,6 +35,10 @@ function pickCloudPlayer(value) {
   return u.protocol === 'https:' && /(^|\.)eagle3dstreaming\.com$/.test(u.hostname) ? value : '';
 }
 
+function siteLang() {
+  try { return localStorage.getItem('rebreathe:lang'); } catch { return null; }
+}
+
 export const CONFIG = {
   // Cloudflare Worker that talks to Claude and turns speech into text (chat-worker, kept outside
   // this repo). Overridable only when testing locally (e.g. `wrangler dev`).
@@ -54,6 +58,7 @@ export const CONFIG = {
   // Eagle 3D Streaming link for stream: 'e3ds' (Control Panel → the app's configuration → iframe).
   e3ds: pickCloudPlayer(params.get('e3ds')),
 
-  // 'ko' or 'en'
-  lang: params.get('lang') === 'en' ? 'en' : 'ko',
+  // 'ko' or 'en': ?lang=, else the language last chosen on the proposal site (same origin), else ko.
+  // It can change while the page is open (bada-chat.js setPageLang).
+  lang: params.get('lang') === 'en' || (!params.has('lang') && siteLang() === 'en') ? 'en' : 'ko',
 };

@@ -5,6 +5,27 @@
   var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.body.setAttribute('data-reveal-ready', '1');
 
+  /* ---------- 0. 첫 화면 영상: 움직임 줄이기·데이터 절약이면 정지 화면(포스터)만 ---------- */
+  var heroVideo = document.querySelector('.hero__video');
+  if (heroVideo) {
+    var saveData = navigator.connection && navigator.connection.saveData;
+    if (reduceMotion || saveData) {
+      heroVideo.removeAttribute('autoplay');
+      heroVideo.preload = 'none';
+      heroVideo.pause();
+    } else {
+      // 화면 밖에서는 멈춰 배터리를 아낀다.
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) { var p = heroVideo.play(); if (p && p.catch) p.catch(function () {}); }
+            else heroVideo.pause();
+          });
+        }).observe(heroVideo);
+      }
+    }
+  }
+
   /* ---------- 1. 스크롤 등장 애니메이션 ---------- */
   var revealables = document.querySelectorAll('.reveal');
   if (reduceMotion || !('IntersectionObserver' in window)) {

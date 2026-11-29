@@ -107,10 +107,15 @@
   }
 
   /* 체험 페이지를 통째로 띄운다 — 3D 화면과 친구와의 목소리 대화가 함께 들어 있다 */
-  function open(kind, params) {
+  var openParams = null;
+  function demoSrc(params) {
     var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); });
     if (RB.lang === 'en') q.push('lang=en');
-    var src = DEMO_PAGE + '?' + q.join('&');
+    return DEMO_PAGE + '?' + q.join('&');
+  }
+  function open(kind, params) {
+    openParams = params;
+    var src = demoSrc(params);
     source = kind;
     root.setAttribute('data-source', kind);
     el.frame.src = src;
@@ -132,16 +137,44 @@
   el.to2d.addEventListener('click', show2d);
   el.retry.addEventListener('click', check);
 
+  /* 전체 화면: 체험 페이지를 '크게 보기'(대화창을 마이크만 남기고 접음, bada3d setBig)로 바꾸고
+     iframe을 전체 화면으로 띄운다. iPhone Safari처럼 요소 전체 화면이 없는 브라우저에서는
+     체험 페이지를 이 탭에서 바로 크게 연다(?big=1). */
   var frameFullscreen = el.frame.requestFullscreen || el.frame.webkitRequestFullscreen;
-  if (!frameFullscreen) el.full.hidden = true;
+  function bigInFrame(on) {
+    try {
+      var w = el.frame.contentWindow;
+      w.dispatchEvent(new w.CustomEvent('rb-big', { detail: on }));
+    } catch (e) { /* 아직 열리지 않음 */ }
+  }
+  function openBig() {
+    if (openParams) location.href = demoSrc(openParams) + '&big=1'; // 지금 고른 사이트 언어로
+  }
   el.full.addEventListener('click', function () {
+    if (!frameFullscreen) { openBig(); return; }
+    bigInFrame(true);
     try {
       var p = frameFullscreen.call(el.frame);
-      if (p && p.catch) p.catch(function () { /* 사용자가 거부하거나 지원하지 않음 */ });
-    } catch (e) { /* 무시 */ }
+      if (p && p.catch) p.catch(function () { bigInFrame(false); openBig(); });
+    } catch (e) { bigInFrame(false); openBig(); }
+  });
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (type) {
+    document.addEventListener(type, function () {
+      if (!(document.fullscreenElement || document.webkitFullscreenElement)) bigInFrame(false);
+    });
   });
 
   RB.onLang(paint);
+  /* 사이트 언어(한/EN)를 바꾸면 체험 화면도 같이 바뀐다: 시작 전이면 그 언어로 다시 열리고,
+     산책 중이면 3D 연결과 대화를 그대로 둔 채 글자만 바뀐다 (bada3d setPageLang). */
+  RB.onLang(function (lang) {
+    if (!openParams) return;
+    el.open.href = demoSrc(openParams); // '새 창에서 열기' 링크 (iframe은 다시 불러오지 않는다)
+    try {
+      var w = el.frame.contentWindow;
+      w.dispatchEvent(new w.CustomEvent('rb-lang', { detail: lang }));
+    } catch (e) { /* 아직 열리지 않음 */ }
+  });
 
   /* 체험 구간 근처까지 내려왔을 때 처음 확인한다 */
   if (!window.fetch) { setState('offline'); return; }

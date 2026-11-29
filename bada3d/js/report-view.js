@@ -17,7 +17,10 @@ const TEXT = {
     starters: '오늘 저녁 건네 볼 말', avoid: '이런 반응은 잠시 미뤄 주세요', signals: '살펴봐 주세요',
     help: '도움이 필요하면: 청소년상담 1388 · 자살예방상담 109 · 위급하거나 아동학대 신고 112',
     basis: '이 리포트에 대해',
-    disclaimer: 'AI(Claude)가 오늘 대화를 감정 코칭과 사회정서학습(CASEL)의 관점에서 읽고 만든 참고 자료이며, 표준화된 심리검사나 의학적 진단이 아닙니다.',
+    development: '나이에 맞춘 해석', domains: '영역별 관찰 (아동 정신건강 선별 기준)',
+    levels: { not_observed: '판단 어려움', typical: '이 나이에 흔한 범위', watch: '살펴볼 만함', consult: '전문가 상담 권장' },
+    next: '다음 단계', home: '가정에서', pro: '전문가 상담',
+    disclaimer: 'AI(Claude)가 오늘 대화를 아동 정신건강 선별 기준(SDQ의 다섯 영역과 정서 조절), 아이 나이의 발달 특성, 감정 코칭과 사회정서학습(CASEL)의 관점에서 읽고 만든 참고 자료이며, 표준화된 심리검사나 의학적 진단이 아닙니다. 정확한 평가는 소아청소년 정신건강 전문가의 면담과 표준화 검사로 이루어집니다.',
   },
   en: {
     title: "Today's Heart Report", weather: "Today's mood weather", main: 'Main feeling', rhythm: 'Emotional rhythm',
@@ -26,7 +29,10 @@ const TEXT = {
     starters: 'Ways to start a talk tonight', avoid: 'Reactions to hold back', signals: 'Please keep an eye on',
     help: 'If you need help in Korea: Youth counselling 1388 · Suicide prevention 109 · Emergency or child abuse 112',
     basis: 'About this report',
-    disclaimer: 'A reference written by AI (Claude), reading today\'s conversation through emotion coaching and social-emotional learning (CASEL). It is not a standardized psychological test or a medical diagnosis.',
+    development: "For your child's age", domains: 'Observations by area (screening domains)',
+    levels: { not_observed: 'Not enough to tell', typical: 'Common for this age', watch: 'Worth watching', consult: 'See a professional' },
+    next: 'Next steps', home: 'At home', pro: 'Professional advice',
+    disclaimer: 'A reference written by AI (Claude), reading today\'s conversation against child mental health screening domains (the SDQ areas plus emotion regulation), your child\'s developmental stage, emotion coaching and social-emotional learning (CASEL). It is not a standardized psychological test or a medical diagnosis.',
   },
 };
 
@@ -89,6 +95,27 @@ export function renderReport(r, lang) {
       <p class="rp-signal__help">${t.help}</p>
     </section>`;
 
+  // Observations mapped to screening domains, age context and next steps (Worker report.ts).
+  const development = r.development?.context
+    ? card(t.development, `<p class="rp-text">${esc(r.development.context)}</p>`,
+      r.development.band ? `<span class="rp-chip">${esc(r.development.band)}</span>` : '')
+    : '';
+  const domains = r.domains?.length
+    ? card(t.domains, r.domains.map((d) => `
+      <div class="rp-item rp-domain">
+        <b>${esc(d.label)} <span class="rp-level rp-level--${esc(d.level)}">${esc(t.levels[d.level] || d.level)}</span></b>
+        ${d.observation ? `<p>${esc(d.observation)}</p>` : ''}
+        ${(d.evidence || []).map((q) => `<p class="rp-muted">“${esc(q)}”</p>`).join('')}
+      </div>`).join(''))
+    : '';
+  const ns = r.next_steps;
+  const next = ns && (ns.home?.length || ns.professional)
+    ? card(t.next, `
+      ${ns.home?.length ? `<h4>${t.home}</h4>${ns.home.map((h) => `<p class="rp-text">· ${esc(h)}</p>`).join('')}` : ''}
+      ${ns.professional ? `<h4>${t.pro}</h4><p class="rp-text">${esc(ns.professional)}</p>` : ''}
+      ${ns.resources?.length ? `<div class="rp-tags">${ns.resources.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}`)
+    : '';
+
   return `
   ${signals}
   ${card(t.weather, `
@@ -115,5 +142,8 @@ export function renderReport(r, lang) {
     <h4>${t.tips}</h4>${titled(r.guide.tips)}
     ${r.guide.starters.length ? `<h4>${t.starters}</h4>${r.guide.starters.map((s) => `<p class="rp-say">“${esc(s)}”</p>`).join('')}` : ''}
     ${r.guide.avoid.length ? `<h4 class="rp-muted">${t.avoid}</h4>${r.guide.avoid.map((s) => `<p class="rp-text">· ${esc(s)}</p>`).join('')}` : ''}`)}
+  ${development}
+  ${domains}
+  ${next}
   <footer class="rp-foot"><b>${t.basis}</b><br>${esc(r.evidence_note)}<br>${t.disclaimer}</footer>`;
 }

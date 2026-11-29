@@ -471,3 +471,292 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); 
 @keyframes brand-in { from { opacity: 0; } }
 @keyframes brand-pop { from { opacity: 0; transform: scale(0.7); } 60% { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .intro__play b, .intro__brand, .intro__brand img { animation: none; } }
+
+/* ==========================================================
+   Phones: the 3D scene first (the chat used to take more than half the screen)
+   ========================================================== */
+.stage__big {
+  position: absolute; right: 10px; bottom: 10px; z-index: 8; width: 46px; height: 46px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92); color: var(--ink); font: inherit; font-size: 22px; font-weight: 800;
+  box-shadow: var(--pop-shadow); cursor: pointer;
+}
+.stage__big:active { transform: translateY(2px); box-shadow: none; }
+.stage__caption {
+  position: absolute; left: 50%; bottom: 14px; z-index: 7; transform: translateX(-50%);
+  width: max-content; max-width: min(84%, 600px); margin: 0; padding: 9px 16px; border-radius: 18px;
+  background: rgba(16, 32, 46, 0.74); color: #fff; font-size: 17px; font-weight: 700; line-height: 1.45;
+  text-align: center; pointer-events: none; display: none;
+}
+
+/* Held upright: scene on top (about two thirds), a compact chat below. */
+@media (max-width: 860px) and (orientation: portrait) {
+  .app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 63fr) minmax(0, 37fr); }
+  .chat { border-left: 0; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+}
+/* Held sideways (short screens): scene on the left, a narrow chat on the right. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .app { grid-template-columns: minmax(0, 1fr) clamp(210px, 31vw, 300px); grid-template-rows: 100%; }
+  .chat { border-top: 0; border-left: 1px solid rgba(0, 0, 0, 0.08); }
+  .chat__head h1 { display: none; }
+  .hud__found { display: none; }
+}
+/* Either way on a small screen: tighter chat, no desktop-only extras. */
+@media (max-width: 860px), (max-height: 560px) {
+  .chat__head { padding: 8px 10px; gap: 6px; }
+  .chat__head h1 { font-size: 15px; }
+  .chip { padding: 6px 9px; font-size: 12.5px; }
+  .chat__log { padding: 8px 12px; gap: 8px; }
+  .bubble { font-size: 14.5px; padding: 8px 12px; border-radius: 16px; }
+  .voice { padding: 6px 12px 8px; gap: 10px; }
+  .orb { width: 56px; height: 56px; font-size: 24px; }
+  .voice__status { font-size: 13.5px; }
+  .chat__hint, .mic-pick { display: none !important; }
+  .type { padding: 8px 10px 0; }
+  .stage__caption { font-size: 14.5px; bottom: 10px; padding: 7px 12px; }
+  .stage__big { width: 42px; height: 42px; font-size: 20px; right: 8px; bottom: 8px; }
+}
+
+/* Big screen: the chat folds down to the microphone; the friend's words become captions. */
+.app.is-big .chat__head, .app.is-big .chat__log, .app.is-big .type,
+.app.is-big .mic-pick, .app.is-big .chat__hint { display: none !important; }
+.app.is-big .stage__caption:not([hidden]) { display: block; }
+.app.is-big .hud__bubble { bottom: 64px; }
+.app.is-big .voice { border-top: 0; }
+@media (orientation: portrait) {
+  .app.is-big { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+}
+@media (orientation: landscape) {
+  .app.is-big { grid-template-columns: minmax(0, 1fr) 118px; grid-template-rows: 100%; }
+  .app.is-big .chat { justify-content: center; border-top: 0; }
+  .app.is-big .voice { flex-direction: column; text-align: center; padding: 10px 6px; gap: 8px; }
+  .app.is-big .voice__status { font-size: 12px; line-height: 1.35; }
+}
+
+/* ==========================================================
+   Choice screen after the caregiver card: friends + "대화 하기" / "함께 걷기" (bada-chat.js showStep)
+   ========================================================== */
+.start[data-step="choose"] {
+  padding: 0; backdrop-filter: none;
+  background: linear-gradient(rgba(20, 40, 60, 0.42), rgba(20, 40, 60, 0.08) 45%, rgba(20, 40, 60, 0.3)),
+    #2f5a3a url("../media/choose-bg.jpg") center / cover no-repeat;
+}
+.choose {
+  position: relative; width: 100%; height: 100%; overflow-y: auto; display: grid; align-content: center;
+  justify-items: center; gap: clamp(12px, 3vh, 26px); padding: 18px 14px 22px;
+}
+.choose[hidden] { display: none; }
+.choose__title {
+  margin: 0; color: #fff; font-size: clamp(22px, 4.2vw, 36px); font-weight: 900; text-align: center;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.18), 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+.choose__back {
+  position: absolute; left: 12px; top: 12px; width: 42px; height: 42px; border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85); color: var(--ink); font: inherit; font-size: 20px; font-weight: 900;
+  box-shadow: var(--pop-shadow); cursor: pointer;
+}
+.choose .friends { width: min(100%, 720px); gap: clamp(8px, 2vw, 18px); margin: 0; }
+.friend { padding: 8px 8px 10px; background: rgba(255, 255, 255, 0.94); }
+.friend__img {
+  display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 16px;
+  background: color-mix(in srgb, var(--friend) 20%, white);
+}
+.friend[aria-pressed="true"] .friend__img { animation: hop 1.1s ease-in-out infinite; }
+.friend:not([aria-pressed="true"]) .friend__img { filter: saturate(0.8) brightness(0.96); }
+.friend__name { margin-top: 4px; }
+.choose__modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(10px, 2.4vw, 22px); width: min(100%, 640px); }
+.mode-btn {
+  display: grid; gap: 3px; justify-items: center; padding: clamp(12px, 2.4vh, 20px) 12px; border: 0; border-radius: 22px;
+  background: rgba(240, 130, 50, 0.92); color: #fff; font: inherit; cursor: pointer;
+  box-shadow: 0 6px 0 #c4621f, 0 14px 30px rgba(0, 0, 0, 0.25); transition: transform 0.1s, background 0.15s;
+}
+.mode-btn b { font-size: clamp(20px, 3.4vw, 28px); font-weight: 900; letter-spacing: 0.02em; }
+.mode-btn span { font-size: clamp(12px, 1.8vw, 14.5px); font-weight: 700; opacity: 0.95; }
+.mode-btn:hover { background: rgba(250, 145, 60, 0.96); }
+.mode-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #c4621f; }
+.mode-btn:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
+@media (max-width: 860px) {
+  .choose .friend__about { display: none; }
+  .friend__name { font-size: 14.5px; }
+}
+
+/* ==========================================================
+   대화 하기 (talk mode): bigger chat and captions; the friend's picture when there is no 3D scene
+   ========================================================== */
+.app.is-talk .stage__caption:not([hidden]) { display: block; }
+.app.is-talk .stage__caption { font-size: 19px; bottom: 18px; }
+@media (min-width: 861px) and (min-height: 561px) {
+  .app.is-talk { grid-template-columns: minmax(0, 1fr) 440px; }
+  .app.is-talk .bubble { font-size: 17px; }
+}
+.talk-portrait { display: none; }
+.app.is-talk.no-stream .talk-portrait {
+  display: block; position: absolute; left: 50%; bottom: 0; z-index: 2; width: auto; height: 90%; max-width: 92%;
+  object-fit: cover; border-radius: 26px 26px 0 0; transform-origin: 50% 100%; transform: translateX(-50%);
+  box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.3); animation: idle-breathe 3.6s ease-in-out infinite;
+}
+.app.is-talk.no-stream.is-speaking .talk-portrait { animation: talk-bob 0.55s ease-in-out infinite; }
+/* The status pill would sit on the friend's face: move it to the top edge in the talk picture. */
+.app.is-talk.no-stream .stage__status { top: 12px; transform: translateX(-50%); font-size: 13px; padding: 6px 12px; z-index: 6; }
+@keyframes idle-breathe { 50% { transform: translateX(-50%) scale(1.015, 1.025); } }
+@keyframes talk-bob { 50% { transform: translateX(-50%) translateY(-6px) rotate(-1deg); } }
+
+/* ==========================================================
+   Balloon blown with real breath (breathe.js)
+   ========================================================== */
+.breath {
+  --fill: 0; --balloon: #ff6b8a;
+  position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; padding: 10px;
+  background: rgba(10, 30, 45, 0.32); backdrop-filter: blur(2px);
+}
+.breath[hidden] { display: none; }
+.breath__card {
+  position: relative; width: min(94%, 380px); max-height: 100%; overflow: hidden; padding: 14px 16px 16px;
+  border-radius: 28px; background: rgba(255, 255, 255, 0.96); text-align: center;
+  box-shadow: 0 8px 0 rgba(0, 0, 0, 0.1), 0 20px 50px rgba(0, 0, 0, 0.3);
+}
+.breath__title { margin: 2px 34px 0; font-size: 19px; font-weight: 900; color: var(--sea-deep); }
+.breath__close {
+  position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border: 0; border-radius: 50%;
+  background: #eef3f6; color: var(--muted); font: inherit; font-size: 15px; font-weight: 900; cursor: pointer;
+}
+.breath__stage { position: relative; height: clamp(130px, 30vh, 250px); display: grid; place-items: center; }
+.breath__balloon {
+  width: min(56%, 170px); transform-origin: 50% 85%; touch-action: none; cursor: pointer;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transform: scale(calc(0.32 + var(--fill) * 0.78)); transition: transform 0.12s linear;
+}
+.breath__balloon svg { display: block; width: 100%; height: auto; overflow: visible; }
+.breath__skin, .breath__knot { fill: var(--balloon); }
+.breath__knot { filter: brightness(0.82); }
+.breath__string { fill: none; stroke: #8796a2; stroke-width: 1.6; stroke-linecap: round; }
+.breath__shine { fill: rgba(255, 255, 255, 0.55); }
+.breath__balloon.is-blowing svg { animation: wiggle 0.32s ease-in-out infinite; }
+.breath__ring {
+  position: absolute; width: min(72%, 220px); aspect-ratio: 1; border-radius: 50%; opacity: 0; pointer-events: none;
+  border: 5px solid color-mix(in srgb, var(--balloon) 40%, white); background: color-mix(in srgb, var(--balloon) 8%, transparent);
+}
+.breath.is-in .breath__ring { opacity: 1; animation: inhale 3s ease-in-out forwards; }
+.breath.is-out .breath__ring { opacity: 0.5; transform: scale(1.05); animation: exhale 4s ease-in-out forwards; }
+@keyframes inhale { from { transform: scale(0.55); } to { transform: scale(1.05); } }
+@keyframes exhale { to { transform: scale(0.6); opacity: 0; } }
+.breath__cue { margin: 4px 0 8px; min-height: 2.7em; font-size: 17px; font-weight: 800; line-height: 1.35; color: var(--ink); }
+.breath__meter { height: 12px; margin: 0 12% 10px; border-radius: 999px; background: #edf3f7; overflow: hidden; }
+.breath__meter i { display: block; width: 0; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #8fd3ff, var(--balloon)); transition: width 0.1s linear; }
+.breath__dots { display: flex; gap: 8px; justify-content: center; margin: 0 0 10px; }
+.breath__dots:empty { display: none; }
+.breath__dots span { width: 14px; height: 14px; border-radius: 50%; background: #e3ebf0; }
+.breath__dots span.is-done { background: var(--balloon); box-shadow: 0 0 0 3px color-mix(in srgb, var(--balloon) 25%, white); }
+.breath__tap {
+  border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 800;
+  background: #eef5fa; color: var(--ink); cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.breath.is-tapmode .breath__tap {
+  padding: 12px 20px; font-size: 16px; color: #fff; background: linear-gradient(#ffbf4d, #ff8a3d);
+  box-shadow: 0 5px 0 #d8661c; animation: hop 1.3s ease-in-out infinite;
+}
+.breath.is-away .breath__balloon { animation: fly-away 2.2s ease-in forwards; }
+@keyframes fly-away {
+  from { transform: scale(1.1); }
+  to { transform: translateY(-160%) scale(1.15) rotate(-10deg); opacity: 0; }
+}
+.breath__sparkles { position: absolute; inset: 0; pointer-events: none; }
+.breath__sparkles i {
+  position: absolute; left: 50%; top: 45%; width: 20px; margin: -10px 0 0 -10px; font-style: normal;
+  font-size: 18px; color: #ffc21a; opacity: 0;
+}
+.breath.is-burst .breath__sparkles i { animation: spark 1.1s ease-out forwards; }
+@keyframes spark {
+  from { opacity: 1; transform: rotate(var(--a)) translateY(0) scale(0.5); }
+  to { opacity: 0; transform: rotate(var(--a)) translateY(-120px) scale(1.1); }
+}
+
+/* ==========================================================
+   Collection shelf on the right: little 3D models of the treats (item-shelf.js)
+   ========================================================== */
+.shelf {
+  position: absolute; right: 8px; top: 8px; bottom: 64px; z-index: 6; width: 92px;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.shelf[hidden] { display: none; }
+/* The "slide here to look" hint keeps clear of the shelf column. */
+.stage:has(.shelf:not([hidden])) .touch__hint { padding-right: 112px; }
+.shelf__slot {
+  position: relative; flex: 1 1 0; min-height: 0; max-height: 100px; display: grid; place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.85); border-radius: 18px; background: rgba(255, 255, 255, 0.5);
+  box-shadow: var(--pop-shadow);
+}
+.shelf__slot[hidden] { display: none; }
+.shelf__emoji { margin-bottom: 16px; font-size: 30px; line-height: 1; opacity: 0.35; filter: grayscale(0.6); }
+.shelf__slot:not([data-n="0"]) .shelf__emoji { opacity: 1; filter: none; }
+.shelf.is-3d .shelf__slot.has-model .shelf__emoji { visibility: hidden; }
+.shelf__count {
+  position: absolute; left: 0; right: 0; bottom: 2px; text-align: center;
+  font-size: 13px; font-weight: 900; color: var(--ink); text-shadow: 0 1px 0 #fff;
+}
+.shelf__slot[data-n="0"] .shelf__count { color: var(--muted); }
+.shelf__slot.is-full { background: linear-gradient(#fff8d6, #ffd95a); border-color: #ffc21a; box-shadow: 0 0 16px rgba(255, 196, 30, 0.85); }
+.shelf__slot.is-full::after {
+  content: "\2713"; position: absolute; top: -7px; left: -7px; width: 22px; height: 22px; display: grid; place-items: center;
+  border-radius: 50%; background: #ffb400; color: #fff; font-size: 13px; font-weight: 900; box-shadow: var(--pop-shadow);
+}
+.shelf__slot--balloon { background: rgba(255, 228, 236, 0.6); }
+.shelf__slot.is-pop { animation: bounce 0.6s ease; }
+.shelf__canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+@media (max-width: 860px), (max-height: 560px) {
+  .shelf { right: 6px; top: 6px; bottom: 56px; width: 64px; gap: 4px; }
+  .shelf__slot { max-height: 76px; border-radius: 14px; }
+  .shelf__count { font-size: 11px; }
+  .shelf__emoji { font-size: 22px; margin-bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf__slot.is-pop, .breath__balloon.is-blowing svg, .breath.is-tapmode .breath__tap,
+  .app.is-talk.no-stream .talk-portrait { animation: none !important; }
+}
+
+/* ==========================================================
+   Closing film: "together into light" / "see you later" (film.js)
+   ========================================================== */
+.film {
+  position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: #050d14;
+  opacity: 0; transition: opacity 0.45s ease;
+}
+.film.is-in { opacity: 1; }
+.film__video { width: 100%; height: 100%; object-fit: contain; }
+.film__caption {
+  position: absolute; left: 50%; bottom: 8%; max-width: 90%; margin: 0; padding: 12px 22px; border-radius: 22px;
+  background: rgba(255, 255, 255, 0.92); color: var(--ink); text-align: center;
+  font-size: clamp(18px, 3.2vw, 30px); font-weight: 900; box-shadow: var(--pop-shadow);
+  opacity: 0; transform: translate(-50%, 20px); transition: opacity 0.6s, transform 0.6s;
+}
+.film__caption:empty { display: none; }
+.film.is-caption .film__caption { opacity: 1; transform: translate(-50%, 0); }
+.film__skip {
+  position: absolute; right: 16px; top: 16px; padding: 10px 16px; border: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88); color: var(--ink); font: inherit; font-size: 14px; font-weight: 800;
+  box-shadow: var(--pop-shadow); cursor: pointer;
+}
+
+/* ---------- 이어 하기: level badge, child's age / sex, forget (progress.js) ---------- */
+.friend__level {
+  position: absolute; top: 12px; left: 12px; padding: 2px 9px; border-radius: 999px;
+  background: #ffcf3d; color: #5a3a00; font-size: 13px; font-weight: 900; box-shadow: var(--pop-shadow);
+}
+.start__profile { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.start__field select {
+  font: inherit; font-size: 15px; font-weight: 400; padding: 10px 12px; color: var(--ink);
+  border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 12px; background: #fff;
+}
+.start__forget {
+  margin-top: 10px; padding: 6px 10px; border: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer;
+}
+.start__forget[hidden] { display: none; }
+
+/* ---------- Report: observations by screening domain (report-view.js) ---------- */
+.rp-domain b { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.rp-level { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.rp-level--not_observed { background: #eef1f4; color: #6b7c88; }
+.rp-level--typical { background: #e4f6ea; color: #1f7a45; }
+.rp-level--watch { background: #fff3d6; color: #8a5a00; }
+.rp-level--consult { background: #fde3df; color: #a12c22; }
