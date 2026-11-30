@@ -1,10 +1,15 @@
 // Touch controls for phones and tablets, over the 3D scene.
 //   left part of the scene:  a thumb joystick appears where the thumb lands -> walk
 //   right part of the scene: drag -> look around (turn)
+//   🏃 button:  tap to run fast, tap again to walk
+//   🪽 button:  hold to fly up (the child's avatar is an owl), let go to glide down
 // Both work at once (two thumbs). They go to Unreal as UIInteraction messages, which both stream
 // paths forward unchanged (studio PC and Eagle 3D Streaming):
 //   { bada: 'move', x, y }        x = right, y = forward, each -1..1; repeated while held
 //   { bada: 'look', yaw, pitch }  degrees to turn now (yaw > 0 = right, pitch > 0 = up)
+//   { bada: 'run', value }        true while running
+//   { bada: 'fly', value }        true while held (repeated; Unreal lets go after 0.8 s without one)
+// On a keyboard the same is Shift (run) and Space held (fly); Unreal reads those keys itself.
 // RBBadaBridge (Unreal) walks the player and turns the camera. Builds without that code don't
 // answer "touch" to hello, and then the controls are never shown.
 
@@ -14,6 +19,7 @@ const MOVE_REPEAT_MS = 150; // Unreal stops walking 600 ms after the last move m
 const LOOK_FLUSH_MS = 33; // ~30 messages a second at most
 const LOOK_DEG_PER_WIDTH = 240; // a drag across the whole scene turns this far
 const PITCH_SHARE = 0.6; // looking up and down is slower than turning
+const FLY_REPEAT_MS = 250;
 
 /** True on devices whose main pointer is a finger (phones, tablets). `?touch=1|0` overrides. */
 export function prefersTouch() {
@@ -44,6 +50,20 @@ export function createTouchControls({ stage, send, lang, onUse }) {
   const stick = pad.querySelector('.touch__stick');
   const knob = pad.querySelector('.touch__knob');
   const hint = pad.querySelector('.touch__hint');
+
+  // 🏃 run (a switch) and 🪽 fly (held), beside the look area; shown only when the build has them.
+  const btns = document.createElement('div');
+  btns.className = 'touch-btns';
+  btns.hidden = true;
+  btns.innerHTML = `
+    <button type="button" class="touch-btn touch-btn--fly" hidden aria-label="${T('꾹 누르면 날아요', 'Hold to fly')}"><span aria-hidden="true">🪽</span></button>
+    <button type="button" class="touch-btn touch-btn--run" hidden aria-pressed="false" aria-label="${T('빨리 달리기', 'Run fast')}"><span aria-hidden="true">🏃</span></button>`;
+  stage.append(btns);
+  const runBtn = btns.querySelector('.touch-btn--run');
+  const flyBtn = btns.querySelector('.touch-btn--fly');
+  let running = false;
+  let flyId = null;
+  let flyTimer = 0;
 
   let enabled = false;
   let joy = null; // { id, x0, y0, x, y }
@@ -164,18 +184,116 @@ export function createTouchControls({ stage, send, lang, onUse }) {
   // No long-press menu, text selection or double-tap zoom on the scene.
   pad.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // ---------- run and fly ----------
+  function setRunning(on) {
+    if (running === on) return;
+    running = on;
+    runBtn.setAttribute('aria-pressed', String(on));
+    runBtn.classList.toggle('is-on', on);
+    send({ bada: 'run', value: on });
+  }
+  runBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setRunning(!running);
+    markUsed();
+  });
+
+  function endFly() {
+    if (flyId === null) return;
+    flyId = null;
+    clearInterval(flyTimer);
+    flyTimer = 0;
+    flyBtn.classList.remove('is-on');
+    send({ bada: 'fly', value: false });
+  }
+  flyBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (flyId !== null) return;
+    flyId = e.pointerId;
+    try { flyBtn.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+    flyBtn.classList.add('is-on');
+    send({ bada: 'fly', value: true });
+    clearInterval(flyTimer);
+    flyTimer = setInterval(() => { send({ bada: 'fly', value: true }); onUse?.(); }, FLY_REPEAT_MS);
+    markUsed();
+  });
+  const flyUp = (e) => { if (e.pointerId === flyId) endFly(); };
+  flyBtn.addEventListener('pointerup', flyUp);
+  flyBtn.addEventListener('pointercancel', flyUp);
+  flyBtn.addEventListener('lostpointercapture', flyUp);
+  for (const b of [runBtn, flyBtn]) {
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    b.addEventListener('click', (e) => e.preventDefault());
+  }
+
+  // ---------- the cloud player's own ⚙ settings ----------
+  // Eagle 3D Streaming draws a ⚙ button in the scene's bottom-right corner, inside its iframe, and
+  // its menu (quality, volume, fullscreen…) opens as a row along the bottom of the scene: all under
+  // this pad, so on phones none of it could be tapped. Nothing tells this page when that menu opens
+  // (no message, and the iframe does not take focus), so it is a mode of its own: our ⚙ sits on top
+  // of Eagle's; tapping it moves the pad, the buttons and the item shelf out of the way, so every tap
+  // reaches the player (its ⚙ is right under the finger), until "게임으로 돌아가기".
+  const gearBtn = document.createElement('button');
+  gearBtn.type = 'button';
+  gearBtn.className = 'touch-gear';
+  gearBtn.hidden = true;
+  gearBtn.setAttribute('aria-label', T('화면 설정', 'Screen settings'));
+  gearBtn.innerHTML = '<span aria-hidden="true">⚙️</span>';
+  const menuBar = document.createElement('div');
+  menuBar.className = 'touch-menubar';
+  menuBar.hidden = true;
+  menuBar.innerHTML = `
+    <span>${T('오른쪽 아래 ⚙ 를 한 번 더 누르면 화면 설정(화질·소리·전체 화면)이 열려요', 'Tap the ⚙ at the bottom right once more for the screen settings (quality, sound, fullscreen)')}</span>
+    <button type="button">${T('✕ 게임으로 돌아가기', '✕ Back to the game')}</button>`;
+  stage.append(gearBtn, menuBar);
+  let menuOpen = false;
+  function setMenuOpen(open) {
+    if (menuOpen === open) return;
+    menuOpen = open;
+    if (open) {
+      if (joy) endJoy();
+      lookId = null;
+      endFly();
+    }
+    stage.classList.toggle('is-player-menu', open);
+    menuBar.hidden = !open;
+  }
+  gearBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuOpen(true);
+  });
+  gearBtn.addEventListener('click', (e) => e.preventDefault());
+  menuBar.querySelector('button').addEventListener('click', () => setMenuOpen(false));
+
   return {
     enable() {
       if (enabled) return;
       enabled = true;
       pad.hidden = false;
+      btns.hidden = false;
+      gearBtn.hidden = false; // shown only over the cloud player (bada.css)
     },
     disable() {
       if (!enabled) return;
       if (joy) endJoy();
       lookId = null;
+      endFly();
+      setRunning(false);
       enabled = false;
       pad.hidden = true;
+      btns.hidden = true;
+      setMenuOpen(false);
+      gearBtn.hidden = true;
+    },
+    /** Which buttons the build supports (from its "ready" caps). Running starts off. */
+    setAbilities({ run = false, fly = false } = {}) {
+      runBtn.hidden = !run;
+      flyBtn.hidden = !fly;
+      running = true; // force the message: Unreal may still think the old page held it
+      setRunning(false);
     },
     get enabled() { return enabled; },
   };

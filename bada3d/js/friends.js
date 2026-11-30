@@ -96,16 +96,34 @@ export const GAME_LINES = {
     ko: '우와! 반짝반짝 황금똥이야! 얼른 치워 보자!',
     en: 'Wow! A shiny golden poop! Quick, let us clean it up!',
   },
-  // Collecting: each kind of treat exists 10 times in the park; a full set of one kind gives a
-  // 🧹 broom, a broom is needed to clean up a poop, and a cleaned poop gives a balloon that the
-  // child blows up with real breath (RBBadaBridge, breathe.js). {item} is the treat's name.
+  // Collecting: each kind of treat exists 10 times in the park. A 🧹 broom comes with every 3 🎁
+  // gift boxes, every full set of 10 of another kind, and every balloon blown up. A broom is needed
+  // to clean up a poop, and a cleaned poop gives a balloon that the child blows up with real breath
+  // (RBBadaBridge, breathe.js). {item} is the treat's name.
   toolEarned: {
     ko: '{item} 10개를 다 모았다! 🧹 빗자루가 생겼어. 이제 똥을 치울 수 있어!',
     en: 'You found all 10 {item}s! You got a 🧹 broom. Now we can clean up poop!',
   },
+  toolFromGifts: {
+    ko: '선물 상자를 세 개 모았더니 🧹 빗자루가 나왔어! 이제 똥을 치울 수 있어!',
+    en: 'Three gift boxes, and out came a 🧹 broom! Now we can clean up poop!',
+  },
+  toolFromBalloon: {
+    ko: '풍선이 날아가면서 🧹 빗자루를 떨어뜨렸어! 다음 똥도 치울 수 있겠다!',
+    en: 'The balloon dropped a 🧹 broom as it flew away! We can clean up the next poop too!',
+  },
   needTool: {
-    ko: '앗, 똥을 치우려면 🧹 빗자루가 있어야 해! 한 가지 선물을 10개 다 모으면 생겨.',
-    en: 'Oops, we need a 🧹 broom to clean that up! Find all 10 of one kind of treat to get one.',
+    ko: '앗, 똥을 치우려면 🧹 빗자루가 있어야 해! 선물 상자를 세 개 모으면 생겨.',
+    en: 'Oops, we need a 🧹 broom to clean that up! Find three gift boxes to get one.',
+  },
+  // The child can run (🏃 / Shift) and, as an owl, fly (🪽 / Space held).
+  canFly: {
+    ko: '그거 알아? 너도 부엉이라서 날 수 있어! 🪽 날개 버튼을 꾹 누르면 하늘로 날아올라. 높이서 보면 선물이 잘 보일 거야!',
+    en: 'Guess what? You are an owl, so you can fly! Hold the 🪽 wing button to soar up. Treats are easy to spot from up high!',
+  },
+  canFlyKeys: {
+    ko: '그거 알아? 너도 부엉이라서 날 수 있어! 스페이스 키를 꾹 누르고 있으면 하늘로 날아올라. 시프트 키를 누르면 빨리 달려!',
+    en: 'Guess what? You are an owl, so you can fly! Hold the space bar to soar up, and hold shift to run fast!',
   },
   stale: {
     ko: '으, 똥 냄새 때문에 기운이 빠져… 🧹 빗자루로 치워 줄래?',

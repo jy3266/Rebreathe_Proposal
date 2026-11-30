@@ -168,6 +168,8 @@ function setStatus(s, extra) {
 // The cloud stream bills every open minute, so a walk ends after a quiet spell or when the
 // player ends the session; the start card then offers a fresh walk (page reload).
 const IDLE_END_MS = 5 * 60 * 1000;
+// The friend tells the child they can fly this long after the hunt starts.
+const FLY_TIP_MS = 45 * 1000;
 let started = false;
 let walkEnded = false;
 let finished = false; // "산책 마치기": the conversation is over, never listen again
@@ -373,13 +375,18 @@ function afterBadaTurn() {
 }
 
 // Split streamed text into sentences so speech can start before the reply is finished.
+// Very short pieces ("응!", "좋아~", "Okay!") are read together with the sentence after them: each
+// piece is a voice of its own, and a string of tiny ones sounded choppy.
+const MIN_SPOKEN = 12; // letters, not counting spaces
 function takeSentences(buffer, flush) {
   const out = [];
   const re = /[^.!?。…~\n]+[.!?。…~\n]+["'”’)]*\s*/g;
   let m;
   let last = 0;
   while ((m = re.exec(buffer))) {
-    out.push(m[0].trim());
+    const piece = buffer.slice(last, re.lastIndex).trim();
+    if (piece.replace(/\s/g, '').length < MIN_SPOKEN) continue; // wait for the next sentence
+    out.push(piece);
     last = re.lastIndex;
   }
   let rest = buffer.slice(last);
@@ -944,6 +951,8 @@ function applyMode() {
   appEl.classList.toggle('is-talk', playMode === 'talk');
   appEl.classList.toggle('is-walk', playMode === 'walk');
   appEl.classList.toggle('no-stream', CONFIG.stream === 'none' || !bridge);
+  // Eagle's player has its own ⚙ button in the scene's bottom-right corner: ours keep clear of it.
+  appEl.classList.toggle('is-e3ds', CONFIG.stream === 'e3ds');
   if (el.hint) {
     el.hint.textContent = playMode === 'talk'
       ? T('말을 마치면 친구가 대답해요 · 영어로 말해도 돼요', 'Just talk — your friend answers when you pause · Korean works too')
@@ -1090,13 +1099,31 @@ function onUnrealMessage(raw) {
       hud.setScore(Number(msg.score) || 0);
       hud.show();
       if (caps.includes('collect')) shelf.show();
-      if (caps.includes('touch') && prefersTouch()) {
+      const canRun = caps.includes('run');
+      const canFly = caps.includes('fly');
+      const touchOn = caps.includes('touch') && prefersTouch();
+      if (touchOn) {
         touchPad.enable();
-        if (el.hint) el.hint.textContent = T('왼쪽을 밀면 걷고, 오른쪽을 밀면 둘러봐요 · 숨은 선물을 찾아봐요!', 'Slide left to walk, slide right to look · find the hidden treats!');
+        touchPad.setAbilities({ run: canRun, fly: canFly });
+        if (el.hint) {
+          el.hint.textContent = canFly
+            ? T('왼쪽을 밀면 걷고, 오른쪽을 밀면 둘러봐요 · 🏃 달리기 · 🪽 꾹 누르면 날아요', 'Slide left to walk, right to look · 🏃 run · hold 🪽 to fly')
+            : T('왼쪽을 밀면 걷고, 오른쪽을 밀면 둘러봐요 · 숨은 선물을 찾아봐요!', 'Slide left to walk, slide right to look · find the hidden treats!');
+        }
       } else if (el.hint) {
-        el.hint.textContent = T('방향키로 걷고 마우스로 둘러봐요 · 숨은 선물을 찾아봐요!', 'Walk with the arrow keys, look with the mouse · find the hidden treats!');
+        el.hint.textContent = canFly
+          ? T('방향키로 걷고 마우스로 둘러봐요 · Shift 달리기 · Space 꾹 누르면 날아요', 'Arrow keys to walk, mouse to look · Shift to run · hold Space to fly')
+          : T('방향키로 걷고 마우스로 둘러봐요 · 숨은 선물을 찾아봐요!', 'Walk with the arrow keys, look with the mouse · find the hidden treats!');
       }
       if (caps.includes('meet')) announce(GAME_LINES.hunt);
+      if (canFly) {
+        // A little later, once the child has started looking around: you can fly!
+        setTimeout(() => {
+          if (!ueReady || playMode !== 'walk' || finished || walkEnded) return;
+          noteEvent('아이에게 부엉이처럼 날 수 있다고(🪽 버튼이나 스페이스 키를 꾹) 알려 줬어.');
+          announce(touchOn ? GAME_LINES.canFly : GAME_LINES.canFlyKeys);
+        }, FLY_TIP_MS);
+      }
       break;
     }
     case 'collection': {
@@ -1145,9 +1172,20 @@ function onUnrealMessage(raw) {
     case 'tool_earned': {
       const kind = String(msg.value || '');
       game.tools = Number(msg.tools) || game.tools + 1;
-      hud.toolEarned?.(kind, game.tools);
-      noteEvent(`아이가 ${ITEMS[kind]?.ko || kind}을(를) 10개 다 모아서 빗자루를 얻었어.`);
-      announce(GAME_LINES.toolEarned, { item: itemName(kind) });
+      hud.toolEarned?.(kind, game.tools, Number(msg.count) || 0);
+      // A broom comes with every 3 🎁 gifts, each balloon blown up, or a full set of another kind.
+      if (kind === 'gift') {
+        noteEvent('아이가 선물 상자를 세 개 더 모아서 빗자루를 얻었어.');
+        announce(GAME_LINES.toolFromGifts);
+      } else if (kind === 'balloon') {
+        noteEvent('아이가 풍선을 다 불어 날려 보내서 빗자루를 하나 더 얻었어.');
+        // The balloon's own line ("빵빵한 풍선이다!") is said just before; the bubble tells the rest.
+        hud.say(`${friend().emoji} ${GAME_LINES.toolFromBalloon[CONFIG.lang]}`);
+        addBubble('game', GAME_LINES.toolFromBalloon[CONFIG.lang]);
+      } else {
+        noteEvent(`아이가 ${ITEMS[kind]?.ko || kind}을(를) 10개 다 모아서 빗자루를 얻었어.`);
+        announce(GAME_LINES.toolEarned, { item: itemName(kind) });
+      }
       break;
     }
     case 'need_tool':

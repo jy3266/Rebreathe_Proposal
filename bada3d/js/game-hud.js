@@ -230,14 +230,21 @@ export function createHud({ stage, lang }) {
       play(kind === 'star' ? 'star' : 'pick');
     },
 
+    // why: 'gift' (every 3 🎁), 'balloon' (one blown up) or the kind whose 10 are complete
     toolEarned(kind, brooms) {
       setTools(brooms);
-      pop(`${ITEMS[kind]?.emoji ?? '🎁'} ×10 ${T('완성!', 'complete!')} 🧹+1`, 'big');
+      if (kind === 'balloon') {
+        // Right after the balloon's own "+3 🎈" pop and sound: a moment later.
+        setTimeout(() => { pop('🎈 → 🧹+1', 'big'); play('set'); }, 900);
+        return;
+      }
+      if (kind === 'gift') pop('🎁×3 → 🧹+1', 'big');
+      else pop(`${ITEMS[kind]?.emoji ?? '🎁'} ×10 ${T('완성!', 'complete!')} 🧹+1`, 'big');
       play('set');
     },
 
     needTool() {
-      hint(T('🧹 빗자루가 있어야 똥을 치울 수 있어요! 선물 한 가지를 10개 다 모아 봐요', '🧹 You need a broom to clean up! Find all 10 of one kind of treat'));
+      hint(T('🧹 빗자루가 있어야 똥을 치울 수 있어요! 🎁 선물 상자 3개를 모으면 생겨요', '🧹 You need a broom to clean up! Find 3 🎁 gift boxes to get one'));
       bounce(toolsBox);
       play('oops');
     },

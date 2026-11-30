@@ -12,7 +12,12 @@ export function unlockAudio() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
   if (!ctx) {
-    try { ctx = new Ctx(); } catch { return null; }
+    // 'playback': bigger audio buffers. The page also decodes the game's video stream, and on
+    // phones the default low-latency buffers ran dry now and then, so the friend's voice crackled.
+    // A few tens of ms more delay don't matter for a voice and short chimes.
+    try { ctx = new Ctx({ latencyHint: 'playback' }); } catch {
+      try { ctx = new Ctx(); } catch { return null; }
+    }
   }
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   // iOS also wants something actually played during the tap.

@@ -393,6 +393,61 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); 
 .touch__hint span { padding: 7px 12px; border-radius: 999px; background: rgba(20, 40, 60, 0.55); color: #fff; font-size: 14px; font-weight: 800; }
 .touch__hint.is-gone { opacity: 0; }
 
+/* Eagle 3D Streaming draws its own ⚙ settings button (74×78 px, 20 px in from the corner) in the
+   scene's bottom-right corner, inside its iframe; its menu opens as a row along the bottom. Under
+   the touch layer neither could be tapped on phones. Our ⚙ sits exactly on top of Eagle's; tapping
+   it switches to settings mode (touch-controls.js), where everything of ours over the scene steps
+   aside so taps reach the player, until "게임으로 돌아가기". Our buttons keep out of that corner. */
+.stage { --eagle-w: 0px; --eagle-h: 0px; }
+.app.is-e3ds .stage { --eagle-w: 104px; --eagle-h: 108px; }
+/* ⛶ goes to the bottom-left whenever the 🏃🪽 buttons (or Eagle's ⚙) take the bottom-right. */
+.app.is-e3ds .stage__big, .stage:has(.touch-btns:not([hidden])) .stage__big { right: auto; left: 10px; }
+.touch-gear { display: none; }
+.app.is-e3ds .touch-gear:not([hidden]) {
+  position: absolute; right: 20px; bottom: 20px; z-index: 7; width: 74px; height: 78px; padding: 0;
+  display: grid; place-items: center; border: 0; background: transparent; cursor: pointer;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.touch-gear span {
+  width: 54px; height: 54px; display: grid; place-items: center; border-radius: 50%; pointer-events: none;
+  background: rgba(20, 40, 60, 0.6); border: 3px solid rgba(255, 255, 255, 0.9); font-size: 26px; line-height: 1;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22);
+}
+.stage.is-player-menu :is(.touch, .touch-btns, .stage__big, .touch-gear, .shelf, .stage__caption) { visibility: hidden; }
+.touch-menubar {
+  position: absolute; left: 50%; top: 96px; transform: translateX(-50%); z-index: 9; width: max-content; max-width: calc(100% - 24px);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; padding: 10px 12px;
+  border-radius: 18px; background: rgba(20, 40, 60, 0.82); color: #fff; font-size: 14px; font-weight: 800; text-align: center;
+}
+.touch-menubar[hidden] { display: none; }
+.touch-menubar button {
+  padding: 8px 14px; border: 0; border-radius: 999px; background: #fff; color: #17324a; font: inherit; cursor: pointer;
+}
+
+/* 🏃 run (a switch) and 🪽 fly (hold), left of that corner where the right thumb looks around */
+.touch-btns {
+  position: absolute; right: calc(12px + var(--eagle-w)); bottom: 14px; z-index: 7;
+  display: flex; flex-direction: column-reverse; gap: 12px; pointer-events: none;
+}
+.touch-btns[hidden] { display: none; }
+.touch-btn {
+  width: 62px; height: 62px; display: grid; place-items: center; padding: 0; border: 3px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%; background: rgba(20, 40, 60, 0.5); color: #fff; font-size: 30px; line-height: 1;
+  pointer-events: auto; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22); cursor: pointer;
+}
+.touch-btn[hidden] { display: none; }
+.touch-btn span { pointer-events: none; }
+.touch-btn.is-on { background: #ff9f1a; border-color: #fff3c4; box-shadow: 0 0 0 4px rgba(255, 196, 30, 0.55), 0 4px 0 rgba(0, 0, 0, 0.22); }
+.touch-btn--fly.is-on span { animation: hop 0.5s ease-in-out infinite; }
+/* The walk / look hints go above the buttons. */
+.stage:has(.touch-btns:not([hidden])) .touch__hint { bottom: 166px; }
+@media (max-width: 860px), (max-height: 560px) {
+  .touch-btn { width: 54px; height: 54px; font-size: 26px; }
+  .touch-btns { gap: 10px; bottom: 12px; }
+  .stage:has(.touch-btns:not([hidden])) .touch__hint { bottom: 140px; }
+}
+
 @keyframes hop { 50% { transform: translateY(-6px) rotate(-4deg); } }
 @keyframes wiggle { 25% { transform: rotate(-4deg); } 75% { transform: rotate(4deg); } }
 @keyframes bounce { 40% { transform: scale(1.18); } 70% { transform: scale(0.95); } }
